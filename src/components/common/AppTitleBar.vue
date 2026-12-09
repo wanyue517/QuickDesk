@@ -8,6 +8,8 @@ import {
   PinOff,
   Minus,
   Feather,
+  PanelLeft,
+  ArrowDownCircle,
 } from 'lucide-vue-next'
 import QdButton from '@/components/ui/QdButton.vue'
 import QdTooltip from '@/components/ui/QdTooltip.vue'
@@ -15,7 +17,21 @@ import QdDropdown, { type DropdownActionItem } from '@/components/ui/QdDropdown.
 import { useAppStore } from '@/stores/useAppStore'
 import { useDataStore } from '@/stores/useDataStore'
 import { nativeBridge } from '@/services/bridge'
+import { availableUpdate } from '@/services/updater'
 import { NOTE_TEMPLATES } from '@/utils/markdown'
+
+const props = withDefaults(
+  defineProps<{
+    secondarySidebarOpen?: boolean
+  }>(),
+  {
+    secondarySidebarOpen: true,
+  }
+)
+
+const emit = defineEmits<{
+  toggleSecondarySidebar: []
+}>()
 
 const appStore = useAppStore()
 const dataStore = useDataStore()
@@ -108,10 +124,31 @@ function onTitleBarMouseDown(e: MouseEvent) {
       >
         {{ dataStore.dueReminders.length }} 到期
       </span>
+      <button
+        v-if="availableUpdate"
+        type="button"
+        class="inline-flex items-center gap-1 px-1.5 py-0 text-[11px] leading-[16px] rounded-full bg-accent text-accent-foreground font-medium cursor-pointer hover:opacity-90"
+        :title="`发现新版本 v${availableUpdate.version}，点击前往更新`"
+        @click="appStore.openSettings('about')"
+      >
+        <ArrowDownCircle class="w-3 h-3" :stroke-width="1.75" />
+        <span>v{{ availableUpdate.version }} 可更新</span>
+      </button>
     </div>
 
-    <!-- Right: 5 icon actions (28x28 hit targets) -->
+    <!-- Right: icon actions (28x28 hit targets) -->
     <div class="flex items-center gap-0.5">
+      <QdTooltip :content="props.secondarySidebarOpen ? '收起笔记侧栏' : '展开笔记侧栏'">
+        <QdButton
+          variant="ghost"
+          size="icon"
+          :class="props.secondarySidebarOpen ? 'bg-accent/60 text-accent-foreground' : ''"
+          aria-label="切换笔记侧栏"
+          @click="emit('toggleSecondarySidebar')"
+        >
+          <PanelLeft class="w-4 h-4" :class="props.secondarySidebarOpen ? 'text-accent-foreground' : 'text-muted-foreground'" :stroke-width="1.75" />
+        </QdButton>
+      </QdTooltip>
       <QdTooltip content="全局搜索 (Ctrl+K)">
         <QdButton
           variant="ghost"

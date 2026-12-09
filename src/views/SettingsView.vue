@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Download, Upload, Trash2, Archive, Bell, RotateCcw } from 'lucide-vue-next'
+import { Download, Upload, Trash2, Archive, Bell, RotateCcw, RefreshCw } from 'lucide-vue-next'
 import PageHeader from '@/components/common/PageHeader.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import QdButton from '@/components/ui/QdButton.vue'
@@ -10,6 +10,14 @@ import { useAppStore } from '@/stores/useAppStore'
 import { useDataStore, createDefaultSettings } from '@/stores/useDataStore'
 import { nativeBridge } from '@/services/bridge'
 import { testAiConnection, type AiTestResult } from '@/services/aiClient'
+import {
+  availableUpdate,
+  checkForAppUpdate,
+  downloadAndInstallUpdate,
+  downloadProgress,
+  updaterError,
+  updaterStatus,
+} from '@/services/updater'
 import type { BackupPayload } from '@/types/models'
 
 const appStore = useAppStore()
@@ -564,14 +572,87 @@ function confirmRestore() {
           </div>
         </template>
 
-        <!-- About -->
+        <!-- About & Built-in Auto Updater -->
         <template v-else-if="appStore.activeSettingsSection === 'about'">
-          <div class="p-3 bg-card border border-border rounded-[var(--radius)] space-y-1.5">
-            <div class="text-[14px] font-semibold text-foreground">QuickDesk · Windows 随手记</div>
-            <div class="text-[11px] text-muted-foreground">版本 V0.1.0 · Editorial Paper 设计语言</div>
-            <p class="text-[12px] text-muted-foreground leading-[18px]">
-              本地优先、快捷呼出、低干扰的个人工作便笺。笔记、待办、提醒、日历与剪贴板均支持完全离线使用。
-            </p>
+          <div class="space-y-2.5">
+            <div class="p-3 bg-card border border-border rounded-[var(--radius)] space-y-1.5">
+              <div class="text-[14px] font-semibold text-foreground">QuickDesk · Windows 随手记</div>
+              <div class="text-[11px] text-muted-foreground">当前版本 V0.1.0 · Editorial Paper 设计语言</div>
+              <p class="text-[12px] text-muted-foreground leading-[18px]">
+                本地优先、快捷呼出、低干扰的个人工作便笺。笔记、待办、提醒、日历与剪贴板均支持完全离线使用。
+              </p>
+            </div>
+
+            <div class="p-3 bg-card border border-border rounded-[var(--radius)] space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <div>
+                  <div class="font-medium text-foreground">应用自动更新（就地安装）</div>
+                  <div class="text-[11px] text-muted-foreground">
+                    启动时静默检查 GitHub Releases 最新版本，确认后自动下载并重启更新
+                  </div>
+                </div>
+                <QdButton
+                  variant="secondary"
+                  size="sm"
+                  :loading="updaterStatus === 'checking'"
+                  :disabled="updaterStatus === 'downloading' || updaterStatus === 'installing'"
+                  @click="checkForAppUpdate(false)"
+                >
+                  <RefreshCw class="w-3.5 h-3.5" />
+                  <span>检查更新</span>
+                </QdButton>
+              </div>
+
+              <div v-if="updaterStatus === 'up_to_date'" class="text-[11px] text-success">
+                当前已是最新版本。
+              </div>
+
+              <div v-if="updaterStatus === 'error' && updaterError" class="text-[11px] text-destructive">
+                {{ updaterError }}
+              </div>
+
+              <div v-if="availableUpdate" class="pt-2 border-t border-border/70 space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[12px] font-medium text-primary">
+                    发现新版本 v{{ availableUpdate.version }}
+                  </span>
+                  <QdButton
+                    variant="primary"
+                    size="sm"
+                    :loading="updaterStatus === 'downloading' || updaterStatus === 'installing'"
+                    @click="downloadAndInstallUpdate()"
+                  >
+                    <Download class="w-3.5 h-3.5" />
+                    <span>
+                      {{
+                        updaterStatus === 'downloading'
+                          ? `下载中 ${downloadProgress}%`
+                          : updaterStatus === 'installing'
+                            ? '正在安装并重启…'
+                            : '下载并就地更新'
+                      }}
+                    </span>
+                  </QdButton>
+                </div>
+
+                <div
+                  v-if="updaterStatus === 'downloading' || updaterStatus === 'installing'"
+                  class="w-full h-1.5 bg-muted rounded-full overflow-hidden"
+                >
+                  <div
+                    class="h-full bg-primary transition-all duration-150"
+                    :style="{ width: `${downloadProgress}%` }"
+                  />
+                </div>
+
+                <p
+                  v-if="availableUpdate.body"
+                  class="text-[11px] text-muted-foreground whitespace-pre-wrap max-h-24 overflow-y-auto"
+                >
+                  {{ availableUpdate.body }}
+                </p>
+              </div>
+            </div>
           </div>
         </template>
       </div>

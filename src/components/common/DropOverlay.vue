@@ -36,11 +36,25 @@ function onDragOverTarget(e: DragEvent, target: DropTarget) {
   errorHint.value = null
 }
 
+function extractDroppedText(dt: DataTransfer | null): string {
+  if (!dt) return ''
+  const plain = dt.getData('text/plain')?.trim()
+  if (plain) return plain
+  const uri = dt.getData('text/uri-list')?.trim()
+  if (uri) return uri
+  const html = dt.getData('text/html')?.trim()
+  if (html) {
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    return doc.body.textContent?.trim() || ''
+  }
+  return ''
+}
+
 function onDropTarget(e: DragEvent, target: DropTarget) {
   e.preventDefault()
   e.stopPropagation()
 
-  const text = e.dataTransfer?.getData('text/plain')?.trim() || ''
+  const text = extractDroppedText(e.dataTransfer)
   hoveredTarget.value = null
   appStore.dropOverlayOpen = false
 

@@ -14,12 +14,13 @@
       {
         "label": "main",
         "title": "QuickDesk",
-        "width": 500,
-        "height": 300,
-        "minWidth": 440,
-        "minHeight": 280,
+        "width": 800,
+        "height": 500,
+        "minWidth": 640,
+        "minHeight": 400,
         "resizable": true,
         "decorations": false,
+        "dragDropEnabled": false,
         "center": true,
         "visible": true
       }
@@ -30,6 +31,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": ["nsis", "msi"],
     "icon": [
       "icons/32x32.png",
@@ -37,5 +39,16 @@
       "icons/128x128@2x.png",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhGNkQxMDEwQkQzREE5QUQKUldTdHFUMjlFQkJ0aisvUFNmanY4cVMwMWcvdDJNL1BHUS85eGdWdzlVMHJYVS9iU3lFNloyZTUK",
+      "endpoints": [
+        "https://github.com/wanyue517/QuickDesk/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

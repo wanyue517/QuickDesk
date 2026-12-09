@@ -5,6 +5,7 @@ import { Loader2 } from 'lucide-vue-next'
 
 import AppTitleBar from '@/components/common/AppTitleBar.vue'
 import NavRail from '@/components/common/NavRail.vue'
+import SecondarySidebar from '@/components/common/SecondarySidebar.vue'
 import ToastHost from '@/components/common/ToastHost.vue'
 import DropOverlay from '@/components/common/DropOverlay.vue'
 import GlobalSearchOverlay from '@/components/common/GlobalSearchOverlay.vue'
@@ -32,12 +33,14 @@ import { useAppStore } from '@/stores/useAppStore'
 import { useDataStore } from '@/stores/useDataStore'
 import { isImeComposing } from '@/utils/ime'
 import { isTauriRuntime, nativeBridge } from '@/services/bridge'
+import { checkForAppUpdate } from '@/services/updater'
 
 const appStore = useAppStore()
 const dataStore = useDataStore()
 
-const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 500)
-let dragDepth = 0
+const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 800)
+const secondarySidebarOpen = ref(true)
+let dragLeaveTimer: ReturnType<typeof setTimeout> | null = null
 let reminderInterval: ReturnType<typeof setInterval> | null = null
 const unlistenFns: Array<() => void> = []
 
@@ -94,7 +97,7 @@ function onGlobalKeydown(e: KeyboardEvent) {
     if (appStore.dropOverlayOpen) {
       e.preventDefault()
       appStore.dropOverlayOpen = false
-      dragDepth = 0
+      if (dragLeaveTimer) clearTimeout(dragLeaveTimer)
       return
     }
     if (appStore.aiPanelOpen) {
@@ -109,21 +112,62 @@ function onGlobalKeydown(e: KeyboardEvent) {
   }
 }
 
+function hasTextDragPayload(e: DragEvent): boolean {
+  const types = Array.from(e.dataTransfer?.types || [])
+  return (
+    types.includes('text/plain') ||
+    types.includes('text/html') ||
+    types.includes('text/uri-list') ||
+    types.includes('Text')
+  )
+}
+
 function onWindowDragEnter(e: DragEvent) {
-  if (!e.dataTransfer) return
-  dragDepth++
+  if (!hasTextDragPayload(e)) return
+  e.preventDefault()
+  if (dragLeaveTimer) {
+    clearTimeout(dragLeaveTimer)
+    dragLeaveTimer = null
+  }
   appStore.dropOverlayOpen = true
 }
 
-function onWindowDragLeave() {
-  dragDepth = Math.max(0, dragDepth - 1)
-  if (dragDepth === 0) {
-    appStore.dropOverlayOpen = false
+function onWindowDragOver(e: DragEvent) {
+  if (!hasTextDragPayload(e)) return
+  e.preventDefault()
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+  if (dragLeaveTimer) {
+    clearTimeout(dragLeaveTimer)
+    dragLeaveTimer = null
+  }
+  if (!appStore.dropOverlayOpen) {
+    appStore.dropOverlayOpen = true
   }
 }
 
+function onWindowDragLeave(e: DragEvent) {
+  // Only close when cursor actually leaves the window bounds
+  if (
+    e.relatedTarget !== null &&
+    e.clientX > 0 &&
+    e.clientY > 0 &&
+    e.clientX < window.innerWidth &&
+    e.clientY < window.innerHeight
+  ) {
+    return
+  }
+  if (dragLeaveTimer) clearTimeout(dragLeaveTimer)
+  dragLeaveTimer = setTimeout(() => {
+    appStore.dropOverlayOpen = false
+    dragLeaveTimer = null
+  }, 120)
+}
+
 function onWindowDrop() {
-  dragDepth = 0
+  if (dragLeaveTimer) {
+    clearTimeout(dragLeaveTimer)
+    dragLeaveTimer = null
+  }
   appStore.dropOverlayOpen = false
 }
 
@@ -182,12 +226,27 @@ onMounted(async () => {
   window.addEventListener('resize', onResize)
   window.addEventListener('keydown', onGlobalKeydown)
   window.addEventListener('dragenter', onWindowDragEnter)
+  window.addEventListener('dragover', onWindowDragOver)
   window.addEventListener('dragleave', onWindowDragLeave)
   window.addEventListener('drop', onWindowDrop)
   document.addEventListener('visibilitychange', onVisibilityChange)
 
   await dataStore.initialize()
   await setupTauriListeners()
+
+  // Silent auto-check for updates on startup (non-blocking)
+  void checkForAppUpdate(true).then((update) => {
+    if (update) {
+      appStore.showToast(`发现新版本 v${update.version}`, {
+        variant: 'info',
+        duration: 8000,
+        action: {
+          label: '立即更新',
+          onClick: () => appStore.openSettings('about'),
+        },
+      })
+    }
+  })
 
   // Periodic reminder scheduler & sleep catch-up
   reminderInterval = setInterval(() => {
@@ -199,9 +258,11 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', onResize)
   window.removeEventListener('keydown', onGlobalKeydown)
   window.removeEventListener('dragenter', onWindowDragEnter)
+  window.removeEventListener('dragover', onWindowDragOver)
   window.removeEventListener('dragleave', onWindowDragLeave)
   window.removeEventListener('drop', onWindowDrop)
   document.removeEventListener('visibilitychange', onVisibilityChange)
+  if (dragLeaveTimer) clearTimeout(dragLeaveTimer)
   if (reminderInterval) clearInterval(reminderInterval)
   unlistenFns.forEach((fn) => fn())
 })
@@ -213,11 +274,15 @@ onBeforeUnmount(() => {
       class="w-full h-full flex flex-col bg-background text-foreground overflow-hidden rounded-[var(--app-window-radius)] border border-border"
     >
       <!-- Top TitleBar (36px) -->
-      <AppTitleBar />
+      <AppTitleBar
+        :secondary-sidebar-open="secondarySidebarOpen"
+        @toggle-secondary-sidebar="secondarySidebarOpen = !secondarySidebarOpen"
+      />
 
-      <!-- Body: NavRail (48px) + Main Workspace + Optional AI Sidebar (300px) -->
+      <!-- Body: Layer 1 NavRail (48px) + Layer 2 Notes Quick Switcher (208px) + Main Workspace + Optional AI Sidebar -->
       <div class="flex-1 min-h-0 flex relative overflow-hidden">
         <NavRail />
+        <SecondarySidebar v-if="secondarySidebarOpen && appStore.currentPage !== 'U19'" />
 
         <!-- Single-focus Main Workspace -->
         <main class="flex-1 min-w-0 min-h-0 flex flex-col relative p-[var(--app-content-padding)] overflow-hidden">
@@ -257,9 +322,9 @@ onBeforeUnmount(() => {
           <DropOverlay v-if="appStore.dropOverlayOpen" />
         </main>
 
-        <!-- U17/U18 AI Sidebar: side-by-side when >= 700px, overlay when narrow (UI10) -->
+        <!-- U17/U18 AI Sidebar: side-by-side when >= 960px, overlay when narrow (UI10) -->
         <template v-if="appStore.aiPanelOpen">
-          <AiPanel v-if="viewportWidth >= 700" />
+          <AiPanel v-if="viewportWidth >= 960" />
           <div
             v-else
             class="absolute inset-y-0 right-0 z-30 shadow-lg flex"

@@ -10,10 +10,10 @@ export function isTauriRuntime(): boolean {
 }
 
 const WINDOW_SIZES: Record<WindowMode, { width: number; height: number }> = {
-  W01: { width: 500, height: 300 },
-  W03: { width: 800, height: 360 },
-  W04: { width: 560, height: 400 },
-  W05: { width: 600, height: 420 },
+  W01: { width: 800, height: 500 },
+  W03: { width: 1100, height: 520 },
+  W04: { width: 800, height: 500 },
+  W05: { width: 800, height: 500 },
 }
 
 async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {

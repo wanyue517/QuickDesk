@@ -1,5 +1,5 @@
 import type { AiStructuredOutput } from '@/types/models'
-import { nativeBridge } from './bridge'
+import { isTauriRuntime, nativeBridge } from './bridge'
 
 export interface AiRequestConfig {
   baseUrl: string
@@ -20,11 +20,33 @@ function normalizeEndpoint(baseUrl: string): string {
   return `${clean}/chat/completions`
 }
 
+async function callTauriAiProxy(params: {
+  endpoint: string
+  model: string
+  systemPrompt: string
+  userPrompt: string
+  timeoutMs: number
+  maxTokens?: number
+  overrideApiKey?: string
+}): Promise<{ status: number; body: string }> {
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<{ status: number; body: string }>('ai_chat_proxy', {
+    endpoint: params.endpoint,
+    model: params.model,
+    systemPrompt: params.systemPrompt,
+    userPrompt: params.userPrompt,
+    timeoutMs: params.timeoutMs,
+    maxTokens: params.maxTokens ?? null,
+    overrideApiKey: params.overrideApiKey ?? null,
+  })
+}
+
 export async function testAiConnection(
   config: AiRequestConfig,
   overrideApiKey?: string
 ): Promise<AiTestResult> {
-  const apiKey = overrideApiKey?.trim() || (await nativeBridge.getAiApiKeyForRequest())
+  const hasSavedKey = await nativeBridge.hasAiApiKey()
+  const apiKey = overrideApiKey?.trim() || (isTauriRuntime() ? (hasSavedKey ? '__saved__' : '') : (await nativeBridge.getAiApiKeyForRequest()) || '')
   if (!config.baseUrl.trim() || !config.model.trim() || !apiKey) {
     return {
       ok: false,
@@ -34,6 +56,43 @@ export async function testAiConnection(
   }
 
   const start = performance.now()
+  if (isTauriRuntime()) {
+    try {
+      const res = await callTauriAiProxy({
+        endpoint: normalizeEndpoint(config.baseUrl),
+        model: config.model.trim(),
+        systemPrompt: 'You are a helpful assistant.',
+        userPrompt: 'ping',
+        timeoutMs: Math.min(config.timeoutMs || 15000, 15000),
+        maxTokens: 4,
+        overrideApiKey: overrideApiKey?.trim() || undefined,
+      })
+      const latencyMs = Math.round(performance.now() - start)
+      if (res.status === 401 || res.status === 403) {
+        return { ok: false, status: 'auth_error', message: '鉴权失败（401/403），请检查 API Key', latencyMs }
+      }
+      if (res.status === 429) {
+        return { ok: false, status: 'rate_limit', message: '请求限流（429），请稍后再试', latencyMs }
+      }
+      if (res.status < 200 || res.status >= 300) {
+        return { ok: false, status: 'network_error', message: `接口返回异常状态码 (${res.status})`, latencyMs }
+      }
+      return {
+        ok: true,
+        status: 'ok',
+        message: `连接成功（${latencyMs} ms）。提示：连接成功不代表所有模型均支持结构化输出。`,
+        latencyMs,
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      return {
+        ok: false,
+        status: msg.includes('超时') ? 'timeout' : 'network_error',
+        message: msg || '网络异常，无法连接到目标接口',
+      }
+    }
+  }
+
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), Math.min(config.timeoutMs || 15000, 15000))
 
@@ -85,8 +144,44 @@ export async function streamAiCompletion(params: {
   signal: AbortSignal
   onChunk: (chunk: string) => void
 }): Promise<{ text: string; error?: string }> {
+  if (!params.config.baseUrl.trim() || !params.config.model.trim()) {
+    return { text: '', error: '请先在设置中填写 API Base URL 与模型名称。' }
+  }
+
+  // In Tauri Windows client: proxy via Rust reqwest to avoid WebView2 CORS blocks & keep API key in Rust
+  if (isTauriRuntime()) {
+    try {
+      const res = await callTauriAiProxy({
+        endpoint: normalizeEndpoint(params.config.baseUrl),
+        model: params.config.model.trim(),
+        systemPrompt: params.systemPrompt,
+        userPrompt: params.userPrompt,
+        timeoutMs: params.config.timeoutMs || 30000,
+      })
+      if (params.signal.aborted) {
+        return { text: '', error: '已停止生成' }
+      }
+      if (res.status === 401 || res.status === 403) {
+        return { text: '', error: '鉴权失败（401/403），请检查 API Key 是否有效。' }
+      }
+      if (res.status === 429) {
+        return { text: '', error: '触发接口限流（429），请稍后重试。' }
+      }
+      if (res.status < 200 || res.status >= 300) {
+        return { text: '', error: `接口错误（HTTP ${res.status}），请稍后重试。` }
+      }
+      const parsed = JSON.parse(res.body)
+      const content = parsed?.choices?.[0]?.message?.content || ''
+      if (content) params.onChunk(content)
+      return { text: content }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      return { text: '', error: msg || '网络请求失败，请检查接口地址与网络连接。' }
+    }
+  }
+
   const apiKey = await nativeBridge.getAiApiKeyForRequest()
-  if (!params.config.baseUrl.trim() || !params.config.model.trim() || !apiKey) {
+  if (!apiKey) {
     return { text: '', error: '尚未配置 AI 接口，请前往设置完成配置。' }
   }
 

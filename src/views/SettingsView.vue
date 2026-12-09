@@ -116,11 +116,22 @@ function removeExcludedApp(name: string) {
 }
 
 async function saveAiConfig() {
-  if (apiKeyInput.value.trim()) {
-    await dataStore.saveAiKey(apiKeyInput.value.trim())
-    apiKeyInput.value = ''
+  try {
+    if (apiKeyInput.value.trim()) {
+      await dataStore.saveAiKey(apiKeyInput.value.trim())
+      apiKeyInput.value = ''
+    }
+    if (dataStore.hasAiKey) {
+      appStore.showToast('AI 配置已保存（密钥安全存储，不会导出）', { variant: 'success' })
+    } else {
+      appStore.showToast('已保存接口地址与模型，请填写 API Key 后再使用 AI', { variant: 'info' })
+    }
+  } catch (err) {
+    appStore.showToast(
+      `保存 API Key 失败：${err instanceof Error ? err.message : String(err)}`,
+      { variant: 'destructive' }
+    )
   }
-  appStore.showToast('AI 配置已保存（密钥安全存储，不会导出）', { variant: 'success' })
 }
 
 async function clearAiKey() {

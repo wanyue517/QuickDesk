@@ -78,8 +78,10 @@ const quickCommands = computed(() =>
 
 watch(
   () => appStore.aiPanelOpen,
-  (open) => {
-    if (!open && abortController) {
+  async (open) => {
+    if (open) {
+      dataStore.hasAiKey = await nativeBridge.hasAiApiKey()
+    } else if (abortController) {
       abortController.abort()
     }
   }

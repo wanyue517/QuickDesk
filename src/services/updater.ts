@@ -65,9 +65,19 @@ export async function checkForAppUpdate(silent = false): Promise<AvailableUpdate
     updaterStatus.value = 'up_to_date'
     return null
   } catch (err) {
+    const raw = err instanceof Error ? err.message : String(err)
+    const lower = raw.toLowerCase()
     if (!silent) {
-      updaterStatus.value = 'error'
-      updaterError.value = err instanceof Error ? err.message : '检查更新失败，请检查网络或发布配置'
+      if (lower.includes('404') || lower.includes('not found') || lower.includes('could not fetch a valid release json')) {
+        updaterStatus.value = 'up_to_date'
+        updaterError.value = null
+      } else if (lower.includes('signature') || lower.includes('pubkey')) {
+        updaterStatus.value = 'error'
+        updaterError.value = '更新包签名校验失败，请确认发布密钥一致'
+      } else {
+        updaterStatus.value = 'error'
+        updaterError.value = `无法连接 GitHub 更新源（${raw}），请检查网络或代理`
+      }
     } else {
       updaterStatus.value = 'idle'
     }

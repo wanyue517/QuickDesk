@@ -44,18 +44,79 @@ fn read_clipboard_text(cb: State<ClipboardGuard>) -> Result<Option<String>, Stri
 }
 
 #[tauri::command]
-fn save_ai_api_key(api_key: String) -> Result<(), String> {
-    secrets::save_ai_api_key(&api_key)
+fn save_ai_api_key(state: State<DbState>, api_key: String) -> Result<(), String> {
+    secrets::save_ai_api_key(&state, &api_key)
 }
 
 #[tauri::command]
-fn has_ai_api_key() -> Result<bool, String> {
-    secrets::has_ai_api_key()
+fn has_ai_api_key(state: State<DbState>) -> Result<bool, String> {
+    secrets::has_ai_api_key(&state)
 }
 
 #[tauri::command]
-fn get_ai_api_key_internal() -> Result<Option<String>, String> {
-    secrets::get_ai_api_key()
+fn get_ai_api_key_internal(state: State<DbState>) -> Result<Option<String>, String> {
+    secrets::get_ai_api_key(&state)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AiHttpResponse {
+    status: u16,
+    body: String,
+}
+
+#[tauri::command]
+async fn ai_chat_proxy(
+    state: State<'_, DbState>,
+    endpoint: String,
+    model: String,
+    system_prompt: String,
+    user_prompt: String,
+    timeout_ms: u64,
+    max_tokens: Option<u32>,
+    override_api_key: Option<String>,
+) -> Result<AiHttpResponse, String> {
+    let key = match override_api_key.filter(|k| !k.trim().is_empty()) {
+        Some(k) => k.trim().to_string(),
+        None => secrets::get_ai_api_key(&state)?
+            .ok_or_else(|| "尚未配置 API Key".to_string())?,
+    };
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_millis(timeout_ms.clamp(3000, 120000)))
+        .build()
+        .map_err(|e| format!("网络客户端初始化失败: {e}"))?;
+
+    let mut payload = serde_json::json!({
+        "model": model,
+        "messages": [
+            { "role": "system", "content": system_prompt },
+            { "role": "user", "content": user_prompt }
+        ]
+    });
+
+    if let Some(mt) = max_tokens {
+        payload["max_tokens"] = serde_json::json!(mt);
+    }
+
+    let res = client
+        .post(&endpoint)
+        .header("Content-Type", "application/json")
+        .header("Authorization", format!("Bearer {key}"))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| {
+            if e.is_timeout() {
+                "请求超时，请检查网络或代理设置".to_string()
+            } else {
+                format!("网络连接失败: {e}")
+            }
+        })?;
+
+    let status = res.status().as_u16();
+    let body = res.text().await.unwrap_or_default();
+    Ok(AiHttpResponse { status, body })
 }
 
 #[tauri::command]
@@ -230,6 +291,7 @@ pub fn run() {
             save_ai_api_key,
             has_ai_api_key,
             get_ai_api_key_internal,
+            ai_chat_proxy,
             set_autostart,
             send_reminder_notification,
             register_global_shortcut,

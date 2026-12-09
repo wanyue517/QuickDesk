@@ -1,0 +1,210 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import { MoreHorizontal } from 'lucide-vue-next'
+import PageHeader from '@/components/common/PageHeader.vue'
+import MarkdownEditor from '@/components/common/MarkdownEditor.vue'
+import EmptyErrorState from '@/components/common/EmptyErrorState.vue'
+import QdButton from '@/components/ui/QdButton.vue'
+import QdDropdown, { type DropdownActionItem } from '@/components/ui/QdDropdown.vue'
+import { useAppStore } from '@/stores/useAppStore'
+import { useDataStore } from '@/stores/useDataStore'
+import { splitTextToTodos } from '@/utils/taskSplitter'
+import { nativeBridge } from '@/services/bridge'
+
+const appStore = useAppStore()
+const dataStore = useDataStore()
+
+const note = computed(() =>
+  dataStore.notes.find((n) => n.id === appStore.activeNoteId && !n.deletedAt) || null
+)
+
+const title = ref('')
+const markdown = ref('')
+const saveStatus = ref<'idle' | 'saving' | 'saved' | 'error'>('saved')
+const saveError = ref<string | null>(null)
+const editorRef = ref<InstanceType<typeof MarkdownEditor> | null>(null)
+
+let autosaveTimer: ReturnType<typeof setTimeout> | null = null
+
+function loadNote() {
+  if (!note.value) return
+  title.value = note.value.title === '无标题笔记' ? '' : note.value.title
+  markdown.value = note.value.markdown
+  saveStatus.value = 'saved'
+}
+
+watch(() => appStore.activeNoteId, loadNote, { immediate: true })
+
+// Sync back if AI modified the note externally
+watch(
+  () => note.value?.version,
+  () => {
+    if (note.value && note.value.markdown !== markdown.value) {
+      markdown.value = note.value.markdown
+    }
+  }
+)
+
+onMounted(() => {
+  editorRef.value?.focusEditor()
+})
+
+function persistNote(explicit = false) {
+  if (!note.value) return
+  saveStatus.value = 'saving'
+  saveError.value = null
+  try {
+    dataStore.updateNote(note.value.id, {
+      title: title.value,
+      markdown: markdown.value,
+    })
+    saveStatus.value = 'saved'
+    if (explicit) {
+      appStore.showToast('笔记已保存', { duration: 1800 })
+    }
+  } catch (err) {
+    saveStatus.value = 'error'
+    saveError.value = err instanceof Error ? err.message : '保存失败'
+  }
+}
+
+watch([title, markdown], () => {
+  if (!note.value) return
+  if (note.value.markdown === markdown.value && (note.value.title === title.value || (!title.value && note.value.title === '无标题笔记'))) {
+    return
+  }
+  saveStatus.value = 'saving'
+  if (autosaveTimer) clearTimeout(autosaveTimer)
+  autosaveTimer = setTimeout(() => persistNote(false), 350)
+})
+
+const menuItems = computed<DropdownActionItem[]>(() => [
+  { id: 'copy_md', label: '复制 Markdown' },
+  { id: 'export_md', label: '导出 .md 文件' },
+  { id: 'to_todo', label: '转为待办', dividerBefore: true },
+  { id: 'remind', label: '设置提醒' },
+  { id: 'pin', label: note.value?.pinned ? '取消置顶' : '置顶', dividerBefore: true },
+  { id: 'archive', label: note.value?.archivedAt ? '取消归档' : '归档' },
+  { id: 'delete', label: '删除笔记', destructive: true, dividerBefore: true },
+])
+
+async function handleMenu(id: string) {
+  if (!note.value) return
+  if (id === 'copy_md') {
+    await nativeBridge.writeClipboardText(markdown.value)
+    appStore.showToast('已复制 Markdown')
+  } else if (id === 'export_md') {
+    const blob = new Blob([markdown.value], { type: 'text/markdown;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${note.value.title || 'note'}.md`
+    a.click()
+    URL.revokeObjectURL(url)
+    appStore.showToast('已导出 Markdown 文件')
+  } else if (id === 'to_todo') {
+    handleConvertToTodo(markdown.value)
+  } else if (id === 'remind') {
+    appStore.openReminderForm({
+      content: note.value.title,
+      targetType: 'note',
+      targetId: note.value.id,
+    })
+  } else if (id === 'pin') {
+    dataStore.updateNote(note.value.id, { pinned: !note.value.pinned })
+  } else if (id === 'archive') {
+    dataStore.archiveNote(note.value.id, !note.value.archivedAt)
+    appStore.navigateTab('notes')
+  } else if (id === 'delete') {
+    const idToDelete = note.value.id
+    dataStore.softDeleteNote(idToDelete)
+    appStore.registerUndo('删除笔记', () => dataStore.restoreNote(idToDelete), '已移至回收站')
+    appStore.navigateTab('notes')
+  }
+}
+
+function handleConvertToTodo(text: string) {
+  const split = splitTextToTodos(text)
+  if (split.candidates.length > 1) {
+    appStore.openBatchTodoPreview(text, split)
+  } else if (split.candidates.length === 1) {
+    const t = dataStore.createTask({
+      title: split.candidates[0].title,
+      description: split.candidates[0].description,
+    })
+    appStore.registerUndo('转为待办', () => dataStore.permanentlyDeleteTask(t.id), '已创建待办')
+  }
+}
+
+function handleCreateReminder(text: string) {
+  if (!note.value) return
+  appStore.openReminderForm({
+    content: text.slice(0, 120),
+    targetType: 'note',
+    targetId: note.value.id,
+  })
+}
+
+function handleOpenAi(payload: {
+  text: string
+  isSelection: boolean
+  selectionStart: number
+  selectionEnd: number
+}) {
+  if (!note.value) return
+  appStore.openAiPanel({
+    mode: 'context',
+    sourceType: payload.isSelection ? 'selection' : 'note',
+    sourceId: note.value.id,
+    sourceVersion: note.value.version,
+    label: payload.isSelection ? `选中 ${payload.text.length} 字` : `当前笔记`,
+    text: payload.text,
+    selectionStart: payload.selectionStart,
+    selectionEnd: payload.selectionEnd,
+  })
+}
+</script>
+
+<template>
+  <div class="flex-1 min-h-0 flex flex-col">
+    <PageHeader
+      title="笔记"
+      show-back
+      back-label="返回笔记列表"
+      @back="persistNote(false); appStore.navigateTab('notes')"
+    >
+      <template #actions>
+        <QdDropdown v-if="note" :items="menuItems" @select="handleMenu">
+          <QdButton variant="ghost" size="icon" title="更多操作" aria-label="更多操作">
+            <MoreHorizontal class="w-4 h-4 text-muted-foreground" :stroke-width="1.75" />
+          </QdButton>
+        </QdDropdown>
+      </template>
+    </PageHeader>
+
+    <EmptyErrorState
+      v-if="!note"
+      variant="error"
+      message="未找到该笔记，可能已被删除"
+      action-label="返回列表"
+      @action="appStore.navigateTab('notes')"
+    />
+
+    <MarkdownEditor
+      v-else
+      ref="editorRef"
+      v-model="markdown"
+      v-model:title="title"
+      :save-status="saveStatus"
+      :save-error-message="saveError"
+      source-type="note"
+      :source-id="note.id"
+      :source-version="note.version"
+      @submit="persistNote(true)"
+      @retry-save="persistNote(true)"
+      @convert-to-todo="handleConvertToTodo"
+      @create-reminder="handleCreateReminder"
+      @open-ai="handleOpenAi"
+    />
+  </div>
+</template>

@@ -1,0 +1,237 @@
+mod clipboard;
+mod db;
+mod secrets;
+
+use clipboard::ClipboardGuard;
+use db::DbState;
+use tauri::{
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Emitter, LogicalSize, Manager, State, WindowEvent,
+};
+use tauri_plugin_autostart::ManagerExt as AutostartExt;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_notification::NotificationExt;
+
+#[tauri::command]
+fn db_load_blob(state: State<DbState>, key: String) -> Result<Option<String>, String> {
+    state.load_blob(&key)
+}
+
+#[tauri::command]
+fn db_save_blob(state: State<DbState>, key: String, value: String) -> Result<(), String> {
+    state.save_blob(&key, &value)
+}
+
+#[tauri::command]
+fn set_window_size_mode(app: AppHandle, _mode: String, width: f64, height: f64) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("main") {
+        window
+            .set_size(LogicalSize::new(width, height))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn write_clipboard_text(cb: State<ClipboardGuard>, text: String) -> Result<(), String> {
+    cb.write_text(&text)
+}
+
+#[tauri::command]
+fn read_clipboard_text(cb: State<ClipboardGuard>) -> Result<Option<String>, String> {
+    cb.read_text()
+}
+
+#[tauri::command]
+fn save_ai_api_key(api_key: String) -> Result<(), String> {
+    secrets::save_ai_api_key(&api_key)
+}
+
+#[tauri::command]
+fn has_ai_api_key() -> Result<bool, String> {
+    secrets::has_ai_api_key()
+}
+
+#[tauri::command]
+fn get_ai_api_key_internal() -> Result<Option<String>, String> {
+    secrets::get_ai_api_key()
+}
+
+#[tauri::command]
+fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
+    let manager = app.autolaunch();
+    if enabled {
+        manager.enable().map_err(|e| e.to_string())
+    } else {
+        manager.disable().map_err(|e| e.to_string())
+    }
+}
+
+#[tauri::command]
+fn send_reminder_notification(app: AppHandle, title: String, body: String) -> Result<(), String> {
+    app.notification()
+        .builder()
+        .title(&title)
+        .body(&body)
+        .show()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn register_global_shortcut(app: AppHandle, id: String, accelerator: String) -> Result<(), String> {
+    let app_clone = app.clone();
+    let action_id = id.clone();
+    app.global_shortcut()
+        .on_shortcut(accelerator.as_str(), move |_app, _shortcut, event| {
+            if event.state() != ShortcutState::Pressed {
+                return;
+            }
+            if action_id == "toggle_window" {
+                toggle_main_window(&app_clone);
+            } else if action_id == "open_clipboard" {
+                show_and_navigate(&app_clone, "clipboard");
+            } else if action_id == "open_ai" {
+                show_and_navigate(&app_clone, "ai");
+            }
+        })
+        .map_err(|e| format!("快捷键 {accelerator} 注册失败（可能已被占用）：{e}"))
+}
+
+fn toggle_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        if win.is_visible().unwrap_or(false) {
+            let _ = win.hide();
+        } else {
+            let _ = win.show();
+            let _ = win.set_focus();
+        }
+    }
+}
+
+fn show_and_navigate(app: &AppHandle, target: &str) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.set_focus();
+        let _ = app.emit("quickdesk://navigate", target);
+    }
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let open_item = MenuItem::with_id(app, "open", "打开 QuickDesk", true, None::<&str>)?;
+    let new_note = MenuItem::with_id(app, "new_note", "新建笔记", true, None::<&str>)?;
+    let new_todo = MenuItem::with_id(app, "new_todo", "新建待办", true, None::<&str>)?;
+    let new_reminder = MenuItem::with_id(app, "new_reminder", "新建提醒", true, None::<&str>)?;
+    let clipboard_item = MenuItem::with_id(app, "clipboard", "剪贴板历史", true, None::<&str>)?;
+    let toggle_cb = MenuItem::with_id(app, "toggle_clipboard", "暂停/恢复剪贴板监听", true, None::<&str>)?;
+    let settings_item = MenuItem::with_id(app, "settings", "设置", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "退出 QuickDesk", true, None::<&str>)?;
+
+    let menu = Menu::with_items(
+        app,
+        &[
+            &open_item,
+            &PredefinedMenuItem::separator(app)?,
+            &new_note,
+            &new_todo,
+            &new_reminder,
+            &clipboard_item,
+            &toggle_cb,
+            &PredefinedMenuItem::separator(app)?,
+            &settings_item,
+            &quit_item,
+        ],
+    )?;
+
+    let mut builder = TrayIconBuilder::new()
+        .menu(&menu)
+        .tooltip("QuickDesk · 随手记")
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => show_and_navigate(app, "home"),
+            "new_note" => show_and_navigate(app, "new_note"),
+            "new_todo" => show_and_navigate(app, "todos"),
+            "new_reminder" => show_and_navigate(app, "new_reminder"),
+            "clipboard" => show_and_navigate(app, "clipboard"),
+            "toggle_clipboard" => {
+                let _ = app.emit("quickdesk://toggle-clipboard", true);
+            }
+            "settings" => show_and_navigate(app, "settings"),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                toggle_main_window(tray.app_handle());
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+
+    builder.build(app)?;
+
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_and_navigate(app, "home");
+        }))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
+        .setup(|app| {
+            let app_data_dir = app.path().app_data_dir()?;
+            let db_state = DbState::init(app_data_dir).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            app.manage(db_state);
+
+            let cb_guard = ClipboardGuard::new();
+            cb_guard.spawn_watcher(app.handle().clone());
+            app.manage(cb_guard);
+
+            let _ = build_tray(app.handle());
+
+            // Default global shortcut: Alt+Space (conflict-safe; errors reported via settings)
+            let handle = app.handle().clone();
+            let _ = app.global_shortcut().on_shortcut("Alt+Space", move |_app, _sc, event| {
+                if event.state() == ShortcutState::Pressed {
+                    toggle_main_window(&handle);
+                }
+            });
+
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // PRD F01: Closing window hides to tray instead of exiting process
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            db_load_blob,
+            db_save_blob,
+            set_window_size_mode,
+            write_clipboard_text,
+            read_clipboard_text,
+            save_ai_api_key,
+            has_ai_api_key,
+            get_ai_api_key_internal,
+            set_autostart,
+            send_reminder_notification,
+            register_global_shortcut,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running QuickDesk");
+}

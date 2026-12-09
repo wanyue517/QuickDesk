@@ -1,0 +1,72 @@
+/* QuickDesk Editorial Paper · semantic tokens (shadcn-vue integration baseline) */
+:root {
+  color-scheme: light;
+  --background: #f3f0e7;
+  --foreground: #333c35;
+  --card: #fdfbf5;
+  --card-foreground: #333c35;
+  --popover: #fffdf8;
+  --popover-foreground: #333c35;
+  --primary: #416b58;
+  --primary-foreground: #ffffff;
+  --secondary: #eeeae0;
+  --secondary-foreground: #333c35;
+  --muted: #eeeae0;
+  --muted-foreground: #626a60;
+  --accent: #e2eadf;
+  --accent-foreground: #345642;
+  --border: #dcd8ca;
+  --input: #aaafa1;
+  --ring: #416b58;
+  --destructive: #a4403d;
+  --destructive-foreground: #ffffff;
+  --success: #376a4b;
+  --warning: #8a5a23;
+  --info: #3d617d;
+  --app-rail: #eae6db;
+  --app-editor: #fdfbf5;
+  --app-code: #eeeae0;
+  --radius: 6px;
+  --app-window-radius: 12px;
+  --app-popover-radius: 10px;
+  --app-titlebar-height: 36px;
+  --app-rail-width: 48px;
+  --app-content-padding: 12px;
+  --app-row-height: 36px;
+  --app-control-height: 32px;
+  --app-ai-width: 300px;
+  --app-font: 'Segoe UI Variable', 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
+  --app-font-mono: 'Cascadia Code', Consolas, monospace;
+  --app-font-size: 13px;
+  --app-line-height: 19px;
+}
+.dark {
+  color-scheme: dark;
+  --background: #222620;
+  --foreground: #e6e9e0;
+  --card: #292e27;
+  --card-foreground: #e6e9e0;
+  --popover: #30362e;
+  --popover-foreground: #e6e9e0;
+  --primary: #a1c5ae;
+  --primary-foreground: #19291f;
+  --secondary: #353c33;
+  --secondary-foreground: #e6e9e0;
+  --muted: #353c33;
+  --muted-foreground: #b0baac;
+  --accent: #364a3b;
+  --accent-foreground: #c8e0cd;
+  --border: #414a3f;
+  --input: #657263;
+  --ring: #a1c5ae;
+  --destructive: #f1a5a0;
+  --destructive-foreground: #321c1b;
+  --success: #a3d0a9;
+  --warning: #e5bc7d;
+  --info: #a0c8e1;
+  --app-rail: #20251f;
+  --app-editor: #292e27;
+  --app-code: #343b32;
+}
+/* For Tailwind v4, map semantic tokens using @theme inline in the app entry stylesheet.
+   Preserve Windows forced-colors support; do not disable forced color adjustment globally. */

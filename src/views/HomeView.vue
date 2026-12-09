@@ -301,8 +301,8 @@ function handleRowMenu(rec: RecentRecord, actionId: string) {
 
 <template>
   <div class="flex-1 min-h-0 flex flex-col">
-    <!-- Quick Input Container (Paper card + compact action footer) -->
-    <div class="shrink-0 bg-card border border-input rounded-[var(--radius)] focus-within:border-ring transition-colors overflow-hidden">
+    <!-- Quick Input Container (Elevated Paper card + compact action footer) -->
+    <div class="shrink-0 bg-card border border-input/90 focus-within:border-ring focus-within:shadow-sm shadow-2xs rounded-[var(--app-popover-radius)] transition-all overflow-hidden">
       <textarea
         ref="textareaRef"
         v-model="inputText"

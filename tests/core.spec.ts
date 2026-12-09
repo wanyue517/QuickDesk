@@ -12,7 +12,7 @@ import {
   toggleMarkdownTaskLine,
 } from '@/utils/markdown'
 import { useDataStore } from '@/stores/useDataStore'
-import { parseStructuredAiOutput } from '@/services/aiClient'
+import { buildAiSystemPrompt, parseStructuredAiOutput } from '@/services/aiClient'
 
 describe('Smart Todo Splitter (Interaction Design 5.2 & PRD A03)', () => {
   it('splits explicit numbered list with high confidence', () => {
@@ -197,8 +197,22 @@ describe('DataStore Integration (PRD A06, A07, A08, A11)', () => {
     const parsed = parseStructuredAiOutput(
       '```json\n{"kind":"tasks","groupTitle":"今日计划","tasks":[{"title":"写单测","description":"覆盖核心逻辑"}]}\n```'
     )
-    expect(parsed.kind).toBe('tasks')
-    expect(parsed.tasks).toHaveLength(1)
-    expect(parsed.tasks?.[0].title).toBe('写单测')
+    expect(parsed.kind).toBe('actions')
+    expect(parsed.actions?.[0].type).toBe('create_tasks')
+  })
+
+  it('routes AI reminder, note, and calendar_batch actions with exact local datetime', () => {
+    const prompt = buildAiSystemPrompt(new Date(2026, 11, 10, 8, 30, 0), false)
+    expect(prompt).toContain('2026-12-10')
+    expect(prompt).toContain('2026-12-11')
+
+    const parsed = parseStructuredAiOutput(
+      '```json\n{"summary":"创建提醒与批量日历","actions":[{"type":"create_reminder","content":"配置数据库","fireAt":"2026-12-11 09:00"},{"type":"create_calendar_batch","startDate":"2026-12-14","endDate":"2026-12-18","weekdays":[1,2,3,4,5],"titleTemplate":"每日复盘","markdownTemplate":""},{"type":"create_note","title":"数据库配置清单","markdown":"# 步骤\\n- 初始化"}]}\n```'
+    )
+    expect(parsed.kind).toBe('actions')
+    expect(parsed.actions).toHaveLength(3)
+    expect(parsed.actions?.[0].type).toBe('create_reminder')
+    expect(parsed.actions?.[1].type).toBe('create_calendar_batch')
+    expect(parsed.actions?.[2].type).toBe('create_note')
   })
 })

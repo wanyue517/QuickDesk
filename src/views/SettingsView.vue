@@ -588,7 +588,7 @@ function confirmRestore() {
           <div class="space-y-2.5">
             <div class="p-3 bg-card border border-border rounded-[var(--radius)] space-y-1.5">
               <div class="text-[14px] font-semibold text-foreground">QuickDesk · Windows 随手记</div>
-              <div class="text-[11px] text-muted-foreground">当前版本 V0.1.1 · Editorial Paper 设计语言</div>
+              <div class="text-[11px] text-muted-foreground">当前版本 V0.1.2 · Editorial Paper 设计语言</div>
               <p class="text-[12px] text-muted-foreground leading-[18px]">
                 本地优先、快捷呼出、低干扰的个人工作便笺。笔记、待办、提醒、日历与剪贴板均支持完全离线使用。
               </p>

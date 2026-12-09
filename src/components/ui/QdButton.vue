@@ -28,24 +28,24 @@ const props = withDefaults(
 
 const variantClasses: Record<ButtonVariant, string> = {
   primary:
-    'bg-primary text-primary-foreground hover:opacity-92 active:opacity-85 border border-transparent',
+    'bg-primary text-primary-foreground shadow-2xs hover:opacity-92 active:scale-[0.98] border border-transparent',
   secondary:
-    'bg-card text-foreground border border-input hover:bg-muted active:bg-secondary',
+    'bg-card text-foreground border border-input/90 shadow-2xs hover:bg-muted active:bg-secondary active:scale-[0.98]',
   ghost:
-    'bg-transparent text-foreground border border-transparent hover:bg-muted active:bg-secondary',
+    'bg-transparent text-foreground border border-transparent hover:bg-muted/85 active:bg-secondary',
   destructive:
-    'bg-destructive text-destructive-foreground hover:opacity-92 active:opacity-85 border border-transparent',
+    'bg-destructive text-destructive-foreground shadow-2xs hover:opacity-92 active:scale-[0.98] border border-transparent',
 }
 
 const sizeClasses: Record<ButtonSize, string> = {
   sm: 'h-7 px-2.5 text-[12px] leading-[17px] gap-1.5 rounded-[var(--radius)]',
-  md: 'h-8 px-3 text-[13px] leading-[19px] gap-1.5 rounded-[var(--radius)]',
+  md: 'h-8 px-3.5 text-[13px] leading-[19px] gap-1.5 rounded-[var(--radius)]',
   icon: 'h-7 w-7 p-0 rounded-[var(--radius)] shrink-0',
 }
 
 const classes = computed(() =>
   cn(
-    'inline-flex items-center justify-center font-medium transition-colors duration-120 cursor-pointer select-none',
+    'inline-flex items-center justify-center font-medium transition-all duration-120 cursor-pointer select-none',
     'focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-1',
     'disabled:opacity-50 disabled:pointer-events-none',
     variantClasses[props.variant],

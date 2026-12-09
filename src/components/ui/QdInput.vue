@@ -51,10 +51,10 @@ defineExpose({ focus, inputRef })
       :class="
         cn(
           'w-full h-8 px-2.5 text-[13px] leading-[19px] rounded-[var(--radius)]',
-          'bg-card text-foreground placeholder:text-muted-foreground',
-          'border transition-colors duration-120',
-          error ? 'border-destructive' : 'border-input focus:border-ring',
-          'focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-0',
+          'bg-card text-foreground placeholder:text-muted-foreground shadow-2xs',
+          'border transition-all duration-120',
+          error ? 'border-destructive' : 'border-input/90 hover:border-ring/60 focus:border-ring',
+          'focus-visible:outline-2 focus-visible:outline-ring/25 focus-visible:outline-offset-0',
           'disabled:opacity-50 disabled:cursor-not-allowed',
           props.class
         )

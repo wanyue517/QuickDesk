@@ -232,14 +232,45 @@ export interface AiContext {
   selectionEnd?: number
 }
 
+export type AiAction =
+  | {
+      id: string
+      type: 'create_reminder'
+      content: string
+      fireAtIso: string
+    }
+  | {
+      id: string
+      type: 'create_tasks'
+      groupTitle?: string
+      tasks: Array<{ title: string; description: string; dueDate: string | null }>
+    }
+  | {
+      id: string
+      type: 'create_note'
+      title: string
+      markdown: string
+    }
+  | {
+      id: string
+      type: 'create_calendar_entries'
+      entries: Array<{ localDate: string; title: string; markdown: string }>
+    }
+  | {
+      id: string
+      type: 'create_calendar_batch'
+      startDate: string
+      endDate: string
+      weekdays: number[]
+      titleTemplate: string
+      markdownTemplate: string
+    }
+
 export interface AiStructuredOutput {
-  kind: 'text' | 'tasks' | 'calendar' | 'reminders'
+  kind: 'text' | 'actions'
   summary?: string
   text?: string
-  groupTitle?: string
-  tasks?: Array<{ title: string; description?: string; dueDate?: string | null }>
-  calendarEntries?: Array<{ localDate: string; title: string; markdown?: string }>
-  reminders?: Array<{ content: string; fireAtIso: string }>
+  actions?: AiAction[]
 }
 
 export interface BackupPayload {

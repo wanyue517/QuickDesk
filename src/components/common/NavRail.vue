@@ -53,11 +53,11 @@ const navItems: NavItem[] = [
           :aria-current="appStore.activeTab === item.id ? 'page' : undefined"
           :class="
             cn(
-              'relative w-9 h-8 rounded-[var(--radius)] flex items-center justify-center transition-colors duration-120 cursor-pointer shrink-0',
+              'relative w-9 h-8 rounded-[var(--radius)] flex items-center justify-center transition-all duration-120 cursor-pointer shrink-0',
               'focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-1',
               appStore.activeTab === item.id
-                ? 'bg-accent text-accent-foreground'
-                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                ? 'bg-accent text-accent-foreground shadow-2xs before:content-[\'\'] before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[2.5px] before:rounded-r-full before:bg-primary'
+                : 'text-muted-foreground hover:bg-muted/90 hover:text-foreground'
             )
           "
           @click="appStore.navigateTab(item.id)"

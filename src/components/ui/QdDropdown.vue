@@ -47,7 +47,7 @@ const emit = defineEmits<{
         :side="side"
         :side-offset="4"
         :collision-padding="8"
-        class="z-50 min-w-[144px] rounded-[var(--app-popover-radius)] bg-popover text-popover-foreground border border-border shadow-md p-1 outline-none"
+        class="z-50 min-w-[152px] rounded-[var(--app-popover-radius)] bg-popover text-popover-foreground border border-border/90 shadow-lg p-1 outline-none"
       >
         <template v-for="item in items" :key="item.id">
           <DropdownMenuSeparator

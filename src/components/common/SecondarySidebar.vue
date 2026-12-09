@@ -32,7 +32,7 @@ function createAndOpenNote() {
 <template>
   <aside
     aria-label="快速切换笔记"
-    class="w-[208px] shrink-0 h-full bg-background border-r border-border flex flex-col min-h-0 select-none"
+    class="w-[216px] shrink-0 h-full bg-card/55 border-r border-border flex flex-col min-h-0 select-none"
   >
     <!-- Header -->
     <div class="h-9 shrink-0 px-2.5 flex items-center justify-between gap-1 border-b border-border/70">

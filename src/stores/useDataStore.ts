@@ -9,6 +9,7 @@ import type {
   CalendarBatch,
   CalendarEntry,
   CalendarJournal,
+  CalendarJournalDay,
   ClipboardItem,
   Draft,
   Note,
@@ -1031,10 +1032,52 @@ export const useDataStore = defineStore('data', () => {
     schedulePersist()
   }
 
-  function removeDayFromJournal(journalId: string, dayId: string) {
+  function removeDayFromJournal(journalId: string, dayId: string): CalendarJournalDay | null {
+    const j = calendarJournals.value.find((item) => item.id === journalId)
+    if (!j) return null
+    const target = j.days.find((d) => d.id === dayId)
+    if (!target) return null
+    const snapshot: CalendarJournalDay = { ...target }
+    j.days = j.days.filter((d) => d.id !== dayId)
+    j.removedDays = [snapshot, ...(j.removedDays || []).filter((d) => d.id !== dayId)].slice(0, 30)
+    j.updatedAt = new Date().toISOString()
+    schedulePersist()
+    return snapshot
+  }
+
+  function restoreDayToJournal(journalId: string, dayOrId: string | CalendarJournalDay) {
     const j = calendarJournals.value.find((item) => item.id === journalId)
     if (!j) return
-    j.days = j.days.filter((d) => d.id !== dayId)
+    const targetId = typeof dayOrId === 'string' ? dayOrId : dayOrId.id
+    const fromRemoved = (j.removedDays || []).find((d) => d.id === targetId)
+    const snapshot: CalendarJournalDay | null = fromRemoved
+      ? { ...fromRemoved }
+      : typeof dayOrId === 'object'
+        ? { ...dayOrId }
+        : null
+    if (!snapshot) return
+
+    j.removedDays = (j.removedDays || []).filter((d) => d.id !== snapshot.id)
+    const existing = j.days.find((d) => d.localDate === snapshot.localDate)
+    if (existing) {
+      if (!existing.content.trim()) {
+        existing.content = snapshot.content
+        existing.completed = snapshot.completed
+      } else if (snapshot.content.trim()) {
+        existing.content = `${existing.content}\n${snapshot.content}`
+      }
+    } else {
+      j.days.push(snapshot)
+      j.days.sort((a, b) => a.localDate.localeCompare(b.localDate))
+    }
+    j.updatedAt = new Date().toISOString()
+    schedulePersist()
+  }
+
+  function clearRemovedDaysFromJournal(journalId: string) {
+    const j = calendarJournals.value.find((item) => item.id === journalId)
+    if (!j) return
+    j.removedDays = []
     j.updatedAt = new Date().toISOString()
     schedulePersist()
   }
@@ -1478,6 +1521,8 @@ export const useDataStore = defineStore('data', () => {
     updateCalendarJournalTitle,
     addDayToJournal,
     removeDayFromJournal,
+    restoreDayToJournal,
+    clearRemovedDaysFromJournal,
     updateJournalDay,
     softDeleteCalendarJournal,
     restoreCalendarJournal,

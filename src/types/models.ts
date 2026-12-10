@@ -99,6 +99,7 @@ export interface CalendarJournal {
   title: string
   kind: 'week' | 'month' | 'custom'
   days: CalendarJournalDay[]
+  removedDays?: CalendarJournalDay[]
   createdAt: string
   updatedAt: string
   deletedAt: string | null

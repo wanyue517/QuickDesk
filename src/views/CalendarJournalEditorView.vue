@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { CheckCircle2, Circle, PanelLeftClose, PanelLeftOpen, Sparkles, Trash2, X } from 'lucide-vue-next'
+import { CheckCircle2, Circle, PanelLeftClose, PanelLeftOpen, RotateCcw, Sparkles, Trash2, X } from 'lucide-vue-next'
 import PageHeader from '@/components/common/PageHeader.vue'
 import EmptyErrorState from '@/components/common/EmptyErrorState.vue'
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import QdButton from '@/components/ui/QdButton.vue'
 import QdTooltip from '@/components/ui/QdTooltip.vue'
 import QdDatePicker from '@/components/ui/QdDatePicker.vue'
+import QdPopover from '@/components/ui/QdPopover.vue'
 import { useAppStore } from '@/stores/useAppStore'
 import { useDataStore } from '@/stores/useDataStore'
 import { formatChineseDateHeading } from '@/utils/dateUtils'
+import type { CalendarJournalDay } from '@/types/models'
 
 const props = withDefaults(
   defineProps<{
@@ -35,6 +38,11 @@ const journal = computed(() =>
 const titleInput = ref('')
 const dateToAdd = ref<string | null>(null)
 const daysContainerRef = ref<HTMLElement | null>(null)
+const removedPopoverOpen = ref(false)
+const pendingRemoveDay = ref<CalendarJournalDay | null>(null)
+const removeDayConfirmOpen = ref(false)
+
+const removedDays = computed(() => journal.value?.removedDays || [])
 
 function autoSizeTextarea(el: HTMLTextAreaElement) {
   el.style.height = 'auto'
@@ -79,9 +87,44 @@ function handleAddDay(d: string | null) {
   dateToAdd.value = null
 }
 
-function handleRemoveDay(dayId: string) {
+function performRemoveDay(dayId: string) {
   if (!journal.value) return
-  dataStore.removeDayFromJournal(journal.value.id, dayId)
+  const journalId = journal.value.id
+  const removed = dataStore.removeDayFromJournal(journalId, dayId)
+  if (!removed) return
+  appStore.registerUndo(
+    `已移除 ${removed.localDate}`,
+    () => {
+      dataStore.restoreDayToJournal(journalId, removed)
+      resizeAllDayTextareas()
+    },
+    '可在右上角「已移除」找回'
+  )
+}
+
+function handleRemoveDay(day: CalendarJournalDay) {
+  if (!journal.value) return
+  if (day.content.trim().length > 0) {
+    pendingRemoveDay.value = day
+    removeDayConfirmOpen.value = true
+    return
+  }
+  performRemoveDay(day.id)
+}
+
+function confirmRemoveDay() {
+  if (!pendingRemoveDay.value) return
+  performRemoveDay(pendingRemoveDay.value.id)
+  pendingRemoveDay.value = null
+}
+
+function handleRestoreRemovedDay(dayId: string) {
+  if (!journal.value) return
+  dataStore.restoreDayToJournal(journal.value.id, dayId)
+  resizeAllDayTextareas()
+  if ((journal.value.removedDays?.length || 0) === 0) {
+    removedPopoverOpen.value = false
+  }
 }
 
 function deleteJournal() {
@@ -134,6 +177,61 @@ function deleteJournal() {
         >
           <Sparkles class="w-4 h-4 text-primary" :stroke-width="1.75" />
         </QdButton>
+        <QdPopover
+          v-if="journal && removedDays.length > 0"
+          v-model:open="removedPopoverOpen"
+          align="end"
+          content-class="w-72 p-2"
+        >
+          <template #trigger>
+            <QdButton
+              variant="ghost"
+              size="sm"
+              class="h-8 px-2 text-[12px] text-muted-foreground hover:text-foreground"
+              title="找回已移除的日期"
+            >
+              <RotateCcw class="w-3.5 h-3.5" :stroke-width="1.75" />
+              <span class="tabular-nums">已移除 ({{ removedDays.length }})</span>
+            </QdButton>
+          </template>
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between px-1 pb-1 border-b border-border/70">
+              <span class="text-[12px] font-medium text-foreground">已移除的日期</span>
+              <button
+                type="button"
+                class="text-[11px] text-muted-foreground hover:text-destructive cursor-pointer"
+                @click="dataStore.clearRemovedDaysFromJournal(journal.id); removedPopoverOpen = false"
+              >
+                清空
+              </button>
+            </div>
+            <div class="max-h-56 overflow-y-auto space-y-1">
+              <div
+                v-for="item in removedDays"
+                :key="item.id"
+                class="p-2 rounded-[var(--radius)] bg-card border border-border/70 flex items-start justify-between gap-2"
+              >
+                <div class="min-w-0 flex-1">
+                  <div class="text-[12px] font-medium text-foreground tabular-nums">
+                    {{ formatChineseDateHeading(item.localDate) }}
+                    <span class="text-muted-foreground font-normal ml-1">{{ item.localDate }}</span>
+                  </div>
+                  <div class="text-[11px] text-muted-foreground truncate mt-0.5">
+                    {{ item.content.trim() || '空白日期' }}
+                  </div>
+                </div>
+                <QdButton
+                  variant="secondary"
+                  size="sm"
+                  class="h-6 px-2 text-[11px] shrink-0"
+                  @click="handleRestoreRemovedDay(item.id)"
+                >
+                  恢复
+                </QdButton>
+              </div>
+            </div>
+          </div>
+        </QdPopover>
         <QdDatePicker
           v-if="journal"
           v-model="dateToAdd"
@@ -212,7 +310,7 @@ function deleteJournal() {
               title="移除这一天"
               aria-label="移除这一天"
               class="w-7 h-7 rounded-[var(--radius)] flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-muted cursor-pointer transition-colors"
-              @click="handleRemoveDay(day.id)"
+              @click="handleRemoveDay(day)"
             >
               <X class="w-4 h-4" :stroke-width="1.75" />
             </button>
@@ -236,5 +334,14 @@ function deleteJournal() {
         </div>
       </div>
     </template>
+
+    <ConfirmDialog
+      v-model:open="removeDayConfirmOpen"
+      title="移除这一天"
+      :description="pendingRemoveDay ? `确定移除 ${pendingRemoveDay.localDate} 的内容吗？移除后可立即撤销，或在右上角「已移除」中随时恢复。` : ''"
+      confirm-label="移除"
+      destructive
+      @confirm="confirmRemoveDay"
+    />
   </div>
 </template>

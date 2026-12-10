@@ -139,6 +139,122 @@ async fn http_get_proxy(url: String) -> Result<String, String> {
     res.text().await.map_err(|e| e.to_string())
 }
 
+/// Built-in multi-source China-accessible translator (Bing/Edge -> Youdao -> MyMemory).
+#[tauri::command]
+async fn builtin_translate(text: String, target: String) -> Result<String, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err("没有可翻译的内容".to_string());
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let is_zh = target == "zh";
+
+    // 1. Primary: Microsoft Edge / Bing Translator (direct in China, fast & accurate)
+    if let Ok(auth_res) = client
+        .get("https://edge.microsoft.com/translate/auth")
+        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+        .send()
+        .await
+    {
+        if auth_res.status().is_success() {
+            if let Ok(token) = auth_res.text().await {
+                let to_lang = if is_zh { "zh-Hans" } else { "en" };
+                let url = format!(
+                    "https://api-edge.cognitive.microsofttranslator.com/translate?from=&to={to_lang}&api-version=3.0"
+                );
+                if let Ok(tr_res) = client
+                    .post(&url)
+                    .header("Authorization", format!("Bearer {}", token.trim()))
+                    .header("Content-Type", "application/json")
+                    .json(&serde_json::json!([{ "Text": trimmed }]))
+                    .send()
+                    .await
+                {
+                    if tr_res.status().is_success() {
+                        if let Ok(json) = tr_res.json::<serde_json::Value>().await {
+                            if let Some(out) = json
+                                .get(0)
+                                .and_then(|v| v.get("translations"))
+                                .and_then(|v| v.get(0))
+                                .and_then(|v| v.get("text"))
+                                .and_then(|v| v.as_str())
+                            {
+                                let cleaned = out.trim();
+                                if !cleaned.is_empty() {
+                                    return Ok(cleaned.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Fallback 1: Youdao free translate API (direct in China)
+    if let Ok(yd_res) = client
+        .get("https://fanyi.youdao.com/translate")
+        .query(&[("doctype", "json"), ("type", "AUTO"), ("i", trimmed)])
+        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+        .send()
+        .await
+    {
+        if yd_res.status().is_success() {
+            if let Ok(json) = yd_res.json::<serde_json::Value>().await {
+                if let Some(paras) = json.get("translateResult").and_then(|v| v.as_array()) {
+                    let mut lines = Vec::new();
+                    for p in paras {
+                        if let Some(segs) = p.as_array() {
+                            let line: String = segs
+                                .iter()
+                                .filter_map(|s| s.get("tgt").and_then(|t| t.as_str()))
+                                .collect();
+                            if !line.trim().is_empty() {
+                                lines.push(line);
+                            }
+                        }
+                    }
+                    let joined = lines.join("\n").trim().to_string();
+                    if !joined.is_empty() {
+                        return Ok(joined);
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Fallback 2: MyMemory
+    let langpair = if is_zh { "en|zh-CN" } else { "zh-CN|en" };
+    if let Ok(mm_res) = client
+        .get("https://api.mymemory.translated.net/get")
+        .query(&[("q", trimmed), ("langpair", langpair)])
+        .send()
+        .await
+    {
+        if mm_res.status().is_success() {
+            if let Ok(json) = mm_res.json::<serde_json::Value>().await {
+                if let Some(out) = json
+                    .get("responseData")
+                    .and_then(|v| v.get("translatedText"))
+                    .and_then(|v| v.as_str())
+                {
+                    let cleaned = out.trim();
+                    if !cleaned.is_empty() {
+                        return Ok(cleaned.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    Err("翻译服务暂不可用，请检查网络或切换为 AI 翻译".to_string())
+}
+
 #[tauri::command]
 fn set_global_selection_enabled(
     state: State<SelectionWatcherState>,
@@ -373,6 +489,7 @@ pub fn run() {
             get_ai_api_key_internal,
             ai_chat_proxy,
             http_get_proxy,
+            builtin_translate,
             set_global_selection_enabled,
             resize_selection_toolbar,
             hide_selection_toolbar,

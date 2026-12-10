@@ -83,25 +83,40 @@ async function translateBuiltin(text: string, target: 'zh' | 'en'): Promise<stri
     return OFFLINE_DICT[lower]
   }
 
-  // 2. Built-in zero-config free translation endpoints (via Rust proxy in Tauri)
-  const srcLang = target === 'zh' ? 'en' : 'zh-CN'
-  const dstLang = target === 'zh' ? 'zh-CN' : 'en'
-
-  try {
-    const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(trimmed.slice(0, 500))}&langpair=${srcLang}|${dstLang}`
-    const raw = await httpGetText(url)
-    const json = JSON.parse(raw) as {
-      responseData?: { translatedText?: string }
+  // 2. In Tauri client: use Rust multi-source China-direct translator (Bing/Edge -> Youdao -> MyMemory)
+  if (isTauriRuntime()) {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core')
+      const translated = await invoke<string>('builtin_translate', {
+        text: trimmed.slice(0, 1500),
+        target,
+      })
+      if (translated && translated.trim()) {
+        return translated.trim()
+      }
+    } catch {
+      // Fall through to offline word-by-word lookup
     }
-    const translated = json?.responseData?.translatedText?.trim()
-    if (translated && translated.toLowerCase() !== trimmed.toLowerCase()) {
-      return translated
+  } else {
+    // Browser preview fallback
+    const srcLang = target === 'zh' ? 'en' : 'zh-CN'
+    const dstLang = target === 'zh' ? 'zh-CN' : 'en'
+    try {
+      const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(trimmed.slice(0, 500))}&langpair=${srcLang}|${dstLang}`
+      const raw = await httpGetText(url)
+      const json = JSON.parse(raw) as {
+        responseData?: { translatedText?: string }
+      }
+      const translated = json?.responseData?.translatedText?.trim()
+      if (translated && translated.toLowerCase() !== trimmed.toLowerCase()) {
+        return translated
+      }
+    } catch {
+      // Fall through
     }
-  } catch {
-    // Fall through to offline word-by-word lookup
   }
 
-  // 3. Offline fallback if no internet
+  // 3. Offline fallback if completely disconnected
   if (target === 'zh') {
     const words = trimmed.split(/\s+/)
     const mapped = words.map((w) => OFFLINE_DICT[w.toLowerCase().replace(/[^a-z]/g, '')] || w)
@@ -110,7 +125,7 @@ async function translateBuiltin(text: string, target: 'zh' | 'en'): Promise<stri
     }
   }
 
-  throw new Error('当前离线或内置翻译暂不可用，可在设置中切换为 AI 翻译')
+  throw new Error('翻译失败，请检查网络连接或在设置中切换为 AI 翻译')
 }
 
 export async function translateText(

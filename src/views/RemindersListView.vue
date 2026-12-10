@@ -133,7 +133,12 @@ function handleAction(r: Reminder, actionId: string) {
 </script>
 
 <template>
-  <MasterDetailShell :has-detail="hasDetail">
+  <MasterDetailShell
+    :has-detail="hasDetail"
+    empty-text="选择左侧提醒进行编辑"
+    empty-action-label="新建提醒"
+    @empty-action="appStore.openReminderForm()"
+  >
     <template #list="{ isSidebar }">
       <PageHeader title="提醒">
         <template #actions>
@@ -253,9 +258,9 @@ function handleAction(r: Reminder, actionId: string) {
       </div>
     </template>
 
-    <template #detail="{ collapsed, toggleSidebar }">
+    <template #detail="{ collapsed, canCollapse, toggleSidebar }">
       <ReminderFormView
-        embedded
+        :embedded="canCollapse"
         :sidebar-collapsed="collapsed"
         @toggle-sidebar="toggleSidebar"
       />

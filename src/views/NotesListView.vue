@@ -123,7 +123,12 @@ async function handleRowAction(note: Note, actionId: string) {
 </script>
 
 <template>
-  <MasterDetailShell :has-detail="hasDetail">
+  <MasterDetailShell
+    :has-detail="hasDetail"
+    empty-text="选择左侧笔记进行编辑"
+    empty-action-label="新建笔记"
+    @empty-action="createBlankNote"
+  >
     <template #list="{ isSidebar }">
       <PageHeader title="笔记" :subtitle="`${filteredNotes.length}`">
         <template #actions>
@@ -220,9 +225,9 @@ async function handleRowAction(note: Note, actionId: string) {
       </div>
     </template>
 
-    <template #detail="{ collapsed, toggleSidebar }">
+    <template #detail="{ collapsed, canCollapse, toggleSidebar }">
       <NoteEditorView
-        embedded
+        :embedded="canCollapse"
         :sidebar-collapsed="collapsed"
         @toggle-sidebar="toggleSidebar"
       />

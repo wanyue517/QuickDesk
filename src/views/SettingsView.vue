@@ -402,6 +402,33 @@ function confirmRestore() {
             </div>
 
             <div class="pt-2.5 border-t border-border/60">
+              <div class="font-medium text-foreground mb-2">列表侧边栏</div>
+              <div class="grid grid-cols-3 gap-2 max-w-[380px]">
+                <QdButton
+                  :variant="(dataStore.settings.sidebarMode ?? 'default') === 'default' ? 'primary' : 'secondary'"
+                  size="sm"
+                  @click="dataStore.updateSettings({ sidebarMode: 'default' })"
+                >
+                  默认（可折叠）
+                </QdButton>
+                <QdButton
+                  :variant="dataStore.settings.sidebarMode === 'pinned' ? 'primary' : 'secondary'"
+                  size="sm"
+                  @click="dataStore.updateSettings({ sidebarMode: 'pinned' })"
+                >
+                  固定侧边栏
+                </QdButton>
+                <QdButton
+                  :variant="dataStore.settings.sidebarMode === 'none' ? 'primary' : 'secondary'"
+                  size="sm"
+                  @click="dataStore.updateSettings({ sidebarMode: 'none' })"
+                >
+                  无侧边栏
+                </QdButton>
+              </div>
+            </div>
+
+            <div class="pt-2.5 border-t border-border/60">
               <div class="font-medium text-foreground mb-2">列表密度</div>
               <div class="grid grid-cols-2 gap-2 max-w-[260px]">
                 <QdButton
@@ -686,7 +713,7 @@ function confirmRestore() {
           <div class="space-y-3">
             <div class="p-3 bg-card border border-border rounded-[var(--radius)] space-y-1">
               <div class="text-[14px] font-semibold text-foreground">QuickDesk</div>
-              <div class="text-[12px] text-muted-foreground">版本 0.1.12</div>
+              <div class="text-[12px] text-muted-foreground">版本 0.1.13</div>
               <p class="text-[12px] text-muted-foreground leading-[18px]">
                 轻量、快速的个人桌面笔记与效率工具。
               </p>

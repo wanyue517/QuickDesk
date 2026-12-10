@@ -140,7 +140,12 @@ function kindLabel(kind: CalendarJournal['kind']) {
 </script>
 
 <template>
-  <MasterDetailShell :has-detail="hasDetail">
+  <MasterDetailShell
+    :has-detail="hasDetail"
+    empty-text="选择左侧周记或月记开始记录"
+    empty-action-label="新建周记 / 月记"
+    @empty-action="openPlanner"
+  >
     <template #list="{ isSidebar }">
       <PageHeader title="日历记事" :subtitle="`${journals.length}`">
         <template #actions>
@@ -153,7 +158,7 @@ function kindLabel(kind: CalendarJournal['kind']) {
 
       <!-- Single-Document Journal Creator -->
       <div
-        v-if="showPlanner && !isSidebar"
+        v-if="showPlanner"
         class="shrink-0 mb-3 p-3 bg-card border border-border rounded-[var(--radius)] space-y-2.5 shadow-2xs"
       >
         <div class="flex items-center justify-between gap-2 flex-wrap">
@@ -305,9 +310,9 @@ function kindLabel(kind: CalendarJournal['kind']) {
       </div>
     </template>
 
-    <template #detail="{ collapsed, toggleSidebar }">
+    <template #detail="{ collapsed, canCollapse, toggleSidebar }">
       <CalendarJournalEditorView
-        embedded
+        :embedded="canCollapse"
         :sidebar-collapsed="collapsed"
         @toggle-sidebar="toggleSidebar"
       />

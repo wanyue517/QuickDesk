@@ -45,6 +45,7 @@ export function createDefaultSettings(): AppSettings {
     firstRunCompleted: false,
     theme: 'light',
     density: 'standard',
+    sidebarMode: 'default',
     reminderTonightTime: '20:00',
     reminderTomorrowMorningTime: '09:00',
     reminderNotificationPreview: true,

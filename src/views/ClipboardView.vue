@@ -175,7 +175,10 @@ async function handleClipboardContext(item: { id: string; content: string }, act
 </script>
 
 <template>
-  <MasterDetailShell :has-detail="hasDetail">
+  <MasterDetailShell
+    :has-detail="hasDetail"
+    empty-text="选择左侧剪贴板条目查看完整内容"
+  >
     <template #list="{ isSidebar }">
       <div class="flex-1 min-h-0 flex flex-col" @keydown="onListKeydown">
         <PageHeader title="剪贴板" :subtitle="`${dataStore.normalClipboardCount}/${dataStore.settings.clipboardHistoryLimit}`">
@@ -330,9 +333,9 @@ async function handleClipboardContext(item: { id: string; content: string }, act
       </div>
     </template>
 
-    <template #detail="{ collapsed, toggleSidebar }">
+    <template #detail="{ collapsed, canCollapse, toggleSidebar }">
       <ClipboardDetailView
-        embedded
+        :embedded="canCollapse"
         :sidebar-collapsed="collapsed"
         @toggle-sidebar="toggleSidebar"
       />

@@ -174,6 +174,7 @@ export interface AppSettings {
   // Appearance (Preset themes)
   theme: 'light' | 'dark' | 'snow' | 'warm' | 'midnight' | 'system'
   density: 'standard' | 'compact'
+  sidebarMode: 'default' | 'pinned' | 'none'
 
   // Reminders
   reminderTonightTime: string // "20:00"

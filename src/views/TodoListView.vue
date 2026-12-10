@@ -168,7 +168,13 @@ function handleTaskAction(task: Task, actionId: string) {
 </script>
 
 <template>
-  <MasterDetailShell :has-detail="hasDetail" sidebar-width-class="w-[244px]">
+  <MasterDetailShell
+    :has-detail="hasDetail"
+    sidebar-width-class="w-[264px]"
+    empty-text="选择左侧待办或分组查看详情"
+    empty-action-label="新建分组"
+    @empty-action="createNewGroup"
+  >
     <template #list="{ isSidebar }">
       <PageHeader title="待办">
         <template #actions>
@@ -385,9 +391,9 @@ function handleTaskAction(task: Task, actionId: string) {
       </div>
     </template>
 
-    <template #detail="{ collapsed, toggleSidebar }">
+    <template #detail="{ collapsed, canCollapse, toggleSidebar }">
       <TodoDetailView
-        embedded
+        :embedded="canCollapse"
         :sidebar-collapsed="collapsed"
         @toggle-sidebar="toggleSidebar"
       />

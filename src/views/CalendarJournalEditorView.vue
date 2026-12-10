@@ -110,8 +110,8 @@ function deleteJournal() {
             class="text-muted-foreground"
             @click="emit('toggleSidebar')"
           >
-            <PanelLeftOpen v-if="props.sidebarCollapsed" class="w-4 h-4" :stroke-width="1.75" />
-            <PanelLeftClose v-else class="w-4 h-4" :stroke-width="1.75" />
+            <PanelLeftOpen v-if="props.sidebarCollapsed" class="w-[18px] h-[18px]" :stroke-width="1.75" />
+            <PanelLeftClose v-else class="w-[18px] h-[18px]" :stroke-width="1.75" />
           </QdButton>
         </QdTooltip>
       </template>

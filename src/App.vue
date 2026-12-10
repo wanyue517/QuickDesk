@@ -162,6 +162,14 @@ function onWindowDrop() {
   appStore.dropOverlayOpen = false
 }
 
+function onGlobalContextMenu(e: MouseEvent) {
+  const target = e.target as HTMLElement | null
+  if (!target) return
+  if (target.closest('input, textarea, [contenteditable="true"]')) return
+  // Suppress raw browser context menu; module rows provide dedicated QdContextMenu
+  e.preventDefault()
+}
+
 function onVisibilityChange() {
   if (document.visibilityState === 'visible') {
     dataStore.checkOverdueReminders()
@@ -261,6 +269,7 @@ onBeforeUnmount(() => {
   <TooltipProvider :delay-duration="300">
     <div
       class="w-full h-full flex flex-col bg-background text-foreground overflow-hidden rounded-[var(--app-window-radius)] border border-border"
+      @contextmenu="onGlobalContextMenu"
     >
       <AppTitleBar />
 
@@ -297,15 +306,21 @@ onBeforeUnmount(() => {
           <DropOverlay v-if="appStore.dropOverlayOpen" />
         </main>
 
-        <template v-if="appStore.aiPanelOpen">
-          <AiPanel v-if="viewportWidth >= 960" />
-          <div
-            v-else
-            class="absolute inset-y-0 right-0 z-30 shadow-lg flex"
-          >
-            <AiPanel />
-          </div>
-        </template>
+        <!-- Smoothly animated AI Sidebar (never force-resizes window) -->
+        <div
+          v-if="viewportWidth >= 960"
+          class="shrink-0 h-full overflow-hidden transition-[width,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          :class="appStore.aiPanelOpen ? 'w-[var(--app-ai-width)] opacity-100' : 'w-0 opacity-0 pointer-events-none'"
+        >
+          <AiPanel />
+        </div>
+        <div
+          v-else
+          class="absolute inset-y-0 right-0 z-30 shadow-xl flex transition-transform duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          :class="appStore.aiPanelOpen ? 'translate-x-0' : 'translate-x-full pointer-events-none'"
+        >
+          <AiPanel />
+        </div>
       </div>
 
       <GlobalSearchOverlay />

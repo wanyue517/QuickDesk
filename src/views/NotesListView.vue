@@ -9,6 +9,7 @@ import NoteEditorView from '@/views/NoteEditorView.vue'
 import QdButton from '@/components/ui/QdButton.vue'
 import QdInput from '@/components/ui/QdInput.vue'
 import QdDropdown, { type DropdownActionItem } from '@/components/ui/QdDropdown.vue'
+import QdContextMenu from '@/components/ui/QdContextMenu.vue'
 import { useAppStore } from '@/stores/useAppStore'
 import { useDataStore } from '@/stores/useDataStore'
 import type { Note } from '@/types/models'
@@ -145,8 +146,8 @@ async function handleRowAction(note: Note, actionId: string) {
         </template>
       </PageHeader>
 
-      <div v-if="showSearch || isSidebar" class="mb-2 shrink-0">
-        <QdInput v-model="query" placeholder="搜索笔记…" aria-label="搜索笔记" class="h-7 text-[12px]" />
+      <div v-if="showSearch || isSidebar" class="mb-2.5 shrink-0">
+        <QdInput v-model="query" placeholder="搜索笔记…" aria-label="搜索笔记" class="h-8 text-[14px]" />
       </div>
 
       <div class="flex-1 min-h-0 overflow-y-auto -mx-1 px-1">
@@ -162,54 +163,59 @@ async function handleRowAction(note: Note, actionId: string) {
           action-label="新建笔记"
           @action="createBlankNote"
         />
-        <div v-else class="space-y-0.5">
-          <div
+        <div v-else class="space-y-1">
+          <QdContextMenu
             v-for="note in filteredNotes"
             :key="note.id"
-            role="button"
-            tabindex="0"
-            :class="
-              cn(
-                'group py-1.5 px-2 flex items-center gap-2 rounded-[var(--radius)] transition-colors cursor-pointer',
-                appStore.activeNoteId === note.id
-                  ? 'bg-accent text-accent-foreground'
-                  : 'hover:bg-muted/70'
-              )
-            "
-            @click="appStore.openNoteEditor(note.id)"
-            @keydown.enter="appStore.openNoteEditor(note.id)"
+            :items="rowMenuItems(note)"
+            @select="handleRowAction(note, $event)"
           >
-            <div class="flex-1 min-w-0">
-              <div class="flex items-center gap-1.5">
-                <Pin v-if="note.pinned" class="w-3 h-3 text-primary shrink-0" :stroke-width="1.75" />
-                <span class="text-[13px] leading-[19px] font-medium truncate">
-                  {{ note.title }}
-                </span>
-              </div>
-              <p
-                v-if="extractPlainSnippet(note.markdown, isSidebar ? 26 : 70)"
-                class="text-[11px] leading-[16px] text-muted-foreground truncate"
-              >
-                {{ extractPlainSnippet(note.markdown, isSidebar ? 26 : 70) }}
-              </p>
-            </div>
-
-            <span class="text-[11px] leading-[16px] text-muted-foreground shrink-0 tabular-nums">
-              {{ formatRelativeTime(note.updatedAt) }}
-            </span>
-
-            <div v-if="!isSidebar" class="w-6 flex justify-end shrink-0" @click.stop>
-              <QdDropdown :items="rowMenuItems(note)" @select="handleRowAction(note, $event)">
-                <button
-                  type="button"
-                  aria-label="更多"
-                  class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 w-6 h-6 rounded flex items-center justify-center hover:bg-secondary cursor-pointer"
+            <div
+              role="button"
+              tabindex="0"
+              :class="
+                cn(
+                  'group px-3 py-2 flex items-center gap-2.5 rounded-[var(--radius)] transition-colors cursor-pointer',
+                  appStore.activeNoteId === note.id
+                    ? 'bg-accent text-accent-foreground'
+                    : 'hover:bg-muted/70'
+                )
+              "
+              @click="appStore.openNoteEditor(note.id)"
+              @keydown.enter="appStore.openNoteEditor(note.id)"
+            >
+              <div class="flex-1 min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <Pin v-if="note.pinned" class="w-3.5 h-3.5 text-primary shrink-0" :stroke-width="1.75" />
+                  <span class="text-[14px] leading-[22px] font-medium truncate">
+                    {{ note.title }}
+                  </span>
+                </div>
+                <p
+                  v-if="extractPlainSnippet(note.markdown, isSidebar ? 26 : 70)"
+                  class="text-[13px] leading-[19px] text-muted-foreground truncate"
                 >
-                  <MoreHorizontal class="w-3.5 h-3.5 text-muted-foreground" :stroke-width="1.75" />
-                </button>
-              </QdDropdown>
+                  {{ extractPlainSnippet(note.markdown, isSidebar ? 26 : 70) }}
+                </p>
+              </div>
+
+              <span class="text-[12px] leading-[18px] text-muted-foreground shrink-0 tabular-nums">
+                {{ formatRelativeTime(note.updatedAt) }}
+              </span>
+
+              <div v-if="!isSidebar" class="w-7 flex justify-end shrink-0" @click.stop>
+                <QdDropdown :items="rowMenuItems(note)" @select="handleRowAction(note, $event)">
+                  <button
+                    type="button"
+                    aria-label="更多"
+                    class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 w-7 h-7 rounded flex items-center justify-center hover:bg-secondary cursor-pointer"
+                  >
+                    <MoreHorizontal class="w-4 h-4 text-muted-foreground" :stroke-width="1.75" />
+                  </button>
+                </QdDropdown>
+              </div>
             </div>
-          </div>
+          </QdContextMenu>
         </div>
       </div>
     </template>

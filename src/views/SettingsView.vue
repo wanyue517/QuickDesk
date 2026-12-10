@@ -253,12 +253,12 @@ function confirmRestore() {
 
     <div class="flex-1 min-h-0 flex gap-4 overflow-hidden">
       <!-- Left Category Sidebar -->
-      <aside class="w-[128px] shrink-0 overflow-y-auto border-r border-border pr-2.5 space-y-1">
+      <aside class="w-[136px] shrink-0 overflow-y-auto border-r border-border pr-3 space-y-1">
         <button
           v-for="s in sections"
           :key="s.id"
           type="button"
-          class="w-full h-8 px-2.5 rounded-[var(--radius)] text-left text-[12px] transition-colors cursor-pointer"
+          class="w-full h-9 px-3 rounded-[var(--radius)] text-left text-[14px] transition-colors cursor-pointer"
           :class="
             appStore.activeSettingsSection === s.id
               ? 'bg-accent text-accent-foreground font-medium'
@@ -271,7 +271,7 @@ function confirmRestore() {
       </aside>
 
       <!-- Right Scrollable Form -->
-      <div class="flex-1 min-w-0 overflow-y-auto pr-1 space-y-3.5 text-[12px]">
+      <div class="flex-1 min-w-0 overflow-y-auto pr-1 space-y-4 text-[14px]">
         <!-- General -->
         <template v-if="appStore.activeSettingsSection === 'general'">
           <div class="flex items-center justify-between gap-2 py-1">
@@ -611,7 +611,7 @@ function confirmRestore() {
           <div class="space-y-3">
             <div class="p-3 bg-card border border-border rounded-[var(--radius)] space-y-1">
               <div class="text-[14px] font-semibold text-foreground">QuickDesk</div>
-              <div class="text-[11px] text-muted-foreground">版本 0.1.3</div>
+              <div class="text-[12px] text-muted-foreground">版本 0.1.4</div>
               <p class="text-[12px] text-muted-foreground leading-[18px]">
                 轻量、快速的个人桌面笔记与效率工具。
               </p>

@@ -47,7 +47,7 @@ const emit = defineEmits<{
         :side="side"
         :side-offset="4"
         :collision-padding="8"
-        class="z-50 min-w-[152px] rounded-[var(--app-popover-radius)] bg-popover text-popover-foreground border border-border/90 shadow-lg p-1 outline-none"
+        class="z-50 min-w-[164px] rounded-[var(--app-popover-radius)] bg-popover text-popover-foreground border border-border/90 shadow-lg p-1.5 outline-none"
       >
         <template v-for="item in items" :key="item.id">
           <DropdownMenuSeparator
@@ -58,7 +58,7 @@ const emit = defineEmits<{
             :disabled="item.disabled"
             :class="
               cn(
-                'flex items-center justify-between gap-2 px-2 py-1.5 text-[12px] leading-[17px] rounded-[var(--radius)] cursor-pointer select-none outline-none',
+                'flex items-center justify-between gap-2.5 px-2.5 py-2 text-[14px] leading-[20px] rounded-[var(--radius)] cursor-pointer select-none outline-none',
                 'data-[highlighted]:bg-muted data-[disabled]:opacity-40 data-[disabled]:pointer-events-none',
                 item.active && 'bg-accent text-accent-foreground font-medium',
                 item.destructive && 'text-destructive data-[highlighted]:bg-destructive/10'
@@ -67,7 +67,7 @@ const emit = defineEmits<{
             @select="emit('select', item.id)"
           >
             <span>{{ item.label }}</span>
-            <span v-if="item.shortcut" class="text-[11px] text-muted-foreground tabular-nums">
+            <span v-if="item.shortcut" class="text-[12px] text-muted-foreground tabular-nums">
               {{ item.shortcut }}
             </span>
           </DropdownMenuItem>

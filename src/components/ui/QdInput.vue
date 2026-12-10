@@ -50,7 +50,7 @@ defineExpose({ focus, inputRef })
       :aria-invalid="Boolean(error)"
       :class="
         cn(
-          'w-full h-8 px-2.5 text-[13px] leading-[19px] rounded-[var(--radius)]',
+          'w-full h-9 px-3 text-[14px] leading-[22px] rounded-[var(--radius)]',
           'bg-card text-foreground placeholder:text-muted-foreground shadow-2xs',
           'border transition-all duration-120',
           error ? 'border-destructive' : 'border-input/90 hover:border-ring/60 focus:border-ring',
@@ -64,7 +64,7 @@ defineExpose({ focus, inputRef })
       @focus="emit('focus', $event)"
       @blur="emit('blur', $event)"
     />
-    <p v-if="error" class="mt-1 text-[11px] leading-[16px] text-destructive">
+    <p v-if="error" class="mt-1 text-[12px] leading-[18px] text-destructive">
       {{ error }}
     </p>
   </div>

@@ -38,9 +38,9 @@ const variantClasses: Record<ButtonVariant, string> = {
 }
 
 const sizeClasses: Record<ButtonSize, string> = {
-  sm: 'h-7 px-2.5 text-[12px] leading-[17px] gap-1.5 rounded-[var(--radius)]',
-  md: 'h-8 px-3.5 text-[13px] leading-[19px] gap-1.5 rounded-[var(--radius)]',
-  icon: 'h-7 w-7 p-0 rounded-[var(--radius)] shrink-0',
+  sm: 'h-8 px-3 text-[13px] leading-[19px] gap-1.5 rounded-[var(--radius)]',
+  md: 'h-9 px-4 text-[14px] leading-[20px] gap-2 rounded-[var(--radius)]',
+  icon: 'h-8 w-8 p-0 rounded-[var(--radius)] shrink-0',
 }
 
 const classes = computed(() =>

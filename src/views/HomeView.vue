@@ -12,6 +12,7 @@ import {
 } from 'lucide-vue-next'
 import QdButton from '@/components/ui/QdButton.vue'
 import QdDropdown, { type DropdownActionItem } from '@/components/ui/QdDropdown.vue'
+import QdContextMenu from '@/components/ui/QdContextMenu.vue'
 import EmptyErrorState from '@/components/common/EmptyErrorState.vue'
 import { useAppStore } from '@/stores/useAppStore'
 import { useDataStore } from '@/stores/useDataStore'
@@ -308,14 +309,13 @@ function handleRowMenu(rec: RecentRecord, actionId: string) {
         v-model="inputText"
         rows="3"
         :placeholder="placeholderText"
-        class="w-full min-h-[62px] max-h-[96px] px-2.5 pt-2 pb-1 text-[13px] leading-[19px] bg-transparent text-foreground placeholder:text-muted-foreground outline-none resize-none"
+        class="w-full min-h-[76px] max-h-[120px] px-3 pt-2.5 pb-1.5 text-[14px] leading-[22px] bg-transparent text-foreground placeholder:text-muted-foreground outline-none resize-none"
         @compositionstart="onCompositionStart"
         @compositionend="onCompositionEnd"
         @keydown="onKeydown"
       />
-      <div class="flex items-center justify-between gap-2 px-2 py-1 border-t border-border/70 bg-card">
-        <!-- Lightweight type switcher -->
-        <div class="flex items-center gap-0.5" role="tablist" aria-label="记录类型">
+      <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 border-t border-border/70 bg-card">
+        <div class="flex items-center gap-1" role="tablist" aria-label="记录类型">
           <button
             v-for="item in [
               { id: 'note', label: '笔记' },
@@ -326,7 +326,7 @@ function handleRowMenu(rec: RecentRecord, actionId: string) {
             type="button"
             role="tab"
             :aria-selected="mode === item.id"
-            class="px-2 py-0.5 text-[12px] leading-[17px] rounded-[var(--radius)] transition-colors cursor-pointer"
+            class="px-2.5 py-1 text-[13px] leading-[19px] rounded-[var(--radius)] transition-colors cursor-pointer"
             :class="
               mode === item.id
                 ? 'bg-accent text-accent-foreground font-medium'
@@ -403,44 +403,48 @@ function handleRowMenu(rec: RecentRecord, actionId: string) {
         v-if="recentRecords.length === 0"
         message="还没有记录，先记下一个想法"
       />
-      <div v-else class="divide-y divide-border/60">
-        <div
+      <div v-else class="space-y-1">
+        <QdContextMenu
           v-for="rec in recentRecords"
           :key="`${rec.kind}-${rec.id}`"
-          role="button"
-          tabindex="0"
-          class="group h-[var(--app-row-height)] px-2 flex items-center gap-2 rounded-[var(--radius)] hover:bg-muted/70 transition-colors cursor-pointer"
-          @click="openRecord(rec)"
-          @keydown.enter="openRecord(rec)"
+          :items="getRowMenu(rec)"
+          @select="handleRowMenu(rec, $event)"
         >
-          <FileText v-if="rec.kind === 'note'" class="w-3.5 h-3.5 text-muted-foreground shrink-0" :stroke-width="1.75" />
-          <ListTodo v-else-if="rec.kind === 'task'" class="w-3.5 h-3.5 text-primary shrink-0" :stroke-width="1.75" />
-          <Bell v-else-if="rec.kind === 'reminder'" class="w-3.5 h-3.5 text-warning shrink-0" :stroke-width="1.75" />
-          <CalendarDays v-else class="w-3.5 h-3.5 text-info shrink-0" :stroke-width="1.75" />
+          <div
+            role="button"
+            tabindex="0"
+            class="group min-h-[var(--app-row-height)] px-3 py-2 flex items-center gap-2.5 rounded-[var(--radius)] hover:bg-muted/70 transition-colors cursor-pointer"
+            @click="openRecord(rec)"
+            @keydown.enter="openRecord(rec)"
+          >
+            <FileText v-if="rec.kind === 'note'" class="w-4 h-4 text-muted-foreground shrink-0" :stroke-width="1.75" />
+            <ListTodo v-else-if="rec.kind === 'task'" class="w-4 h-4 text-primary shrink-0" :stroke-width="1.75" />
+            <Bell v-else-if="rec.kind === 'reminder'" class="w-4 h-4 text-warning shrink-0" :stroke-width="1.75" />
+            <CalendarDays v-else class="w-4 h-4 text-info shrink-0" :stroke-width="1.75" />
 
-          <span class="flex-1 min-w-0 truncate text-[13px] leading-[19px] text-foreground">
-            {{ rec.title }}
-          </span>
+            <span class="flex-1 min-w-0 truncate text-[14px] leading-[22px] text-foreground">
+              {{ rec.title }}
+            </span>
 
-          <Pin v-if="rec.pinned" class="w-3 h-3 text-primary shrink-0" :stroke-width="1.75" />
+            <Pin v-if="rec.pinned" class="w-3.5 h-3.5 text-primary shrink-0" :stroke-width="1.75" />
 
-          <span class="text-[11px] leading-[16px] text-muted-foreground shrink-0 tabular-nums">
-            {{ formatRelativeTime(rec.updatedAt) }}
-          </span>
+            <span class="text-[12px] leading-[18px] text-muted-foreground shrink-0 tabular-nums">
+              {{ formatRelativeTime(rec.updatedAt) }}
+            </span>
 
-          <!-- Reserved fixed width for hover action so text never jumps (UI05) -->
-          <div class="w-6 flex justify-end shrink-0" @click.stop>
-            <QdDropdown :items="getRowMenu(rec)" @select="handleRowMenu(rec, $event)">
-              <button
-                type="button"
-                aria-label="更多操作"
-                class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 w-6 h-6 rounded flex items-center justify-center hover:bg-secondary cursor-pointer"
-              >
-                <MoreHorizontal class="w-3.5 h-3.5 text-muted-foreground" :stroke-width="1.75" />
-              </button>
-            </QdDropdown>
+            <div class="w-7 flex justify-end shrink-0" @click.stop>
+              <QdDropdown :items="getRowMenu(rec)" @select="handleRowMenu(rec, $event)">
+                <button
+                  type="button"
+                  aria-label="更多"
+                  class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 w-7 h-7 rounded flex items-center justify-center hover:bg-secondary cursor-pointer"
+                >
+                  <MoreHorizontal class="w-4 h-4 text-muted-foreground" :stroke-width="1.75" />
+                </button>
+              </QdDropdown>
+            </div>
           </div>
-        </div>
+        </QdContextMenu>
       </div>
     </div>
   </div>

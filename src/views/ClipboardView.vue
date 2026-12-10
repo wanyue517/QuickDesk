@@ -21,6 +21,8 @@ import ClipboardDetailView from '@/views/ClipboardDetailView.vue'
 import QdButton from '@/components/ui/QdButton.vue'
 import QdInput from '@/components/ui/QdInput.vue'
 import QdDropdown, { type DropdownActionItem } from '@/components/ui/QdDropdown.vue'
+import QdContextMenu, { type ContextActionItem } from '@/components/ui/QdContextMenu.vue'
+import { splitTextToTodos } from '@/utils/taskSplitter'
 import { useAppStore } from '@/stores/useAppStore'
 import { useDataStore } from '@/stores/useDataStore'
 import { formatRelativeTime } from '@/utils/dateUtils'
@@ -135,6 +137,41 @@ function confirmClear() {
   dataStore.clearClipboardHistory(clearIncludePinned.value)
   appStore.showToast('已清空')
 }
+
+function clipboardContextItems(item: { pinned: boolean }): ContextActionItem[] {
+  return [
+    { id: 'copy', label: '复制内容' },
+    { id: 'detail', label: '查看全文' },
+    { id: 'pin', label: item.pinned ? '取消收藏' : '收藏', dividerBefore: true },
+    { id: 'to_note', label: '转为笔记' },
+    { id: 'to_todo', label: '转为待办' },
+    { id: 'delete', label: '删除', destructive: true, dividerBefore: true },
+  ]
+}
+
+async function handleClipboardContext(item: { id: string; content: string }, actionId: string) {
+  if (actionId === 'copy') {
+    await handleCopyRow(item.id)
+  } else if (actionId === 'detail') {
+    appStore.openClipboardDetail(item.id)
+  } else if (actionId === 'pin') {
+    handlePin(item.id)
+  } else if (actionId === 'to_note') {
+    const note = dataStore.createNote(item.content)
+    appStore.showToast('已转为笔记')
+    appStore.openNoteEditor(note.id)
+  } else if (actionId === 'to_todo') {
+    const split = splitTextToTodos(item.content)
+    if (split.candidates.length > 1) {
+      appStore.openBatchTodoPreview(item.content, split)
+    } else {
+      dataStore.createTask({ title: item.content.slice(0, 120) })
+      appStore.showToast('已转为待办')
+    }
+  } else if (actionId === 'delete') {
+    dataStore.deleteClipboardItem(item.id)
+  }
+}
 </script>
 
 <template>
@@ -204,71 +241,76 @@ function confirmClear() {
             @action="handleMoreMenu('capture_now')"
           />
 
-          <div v-else class="space-y-0.5">
-            <div
+          <div v-else class="space-y-1">
+            <QdContextMenu
               v-for="(item, idx) in filteredItems"
               :key="item.id"
-              role="button"
-              tabindex="0"
-              :class="
-                cn(
-                  'group py-1.5 px-2 flex items-center gap-2 rounded-[var(--radius)] transition-colors cursor-pointer',
-                  appStore.activeClipboardId === item.id || idx === selectedIndex
-                    ? 'bg-accent/60'
-                    : 'hover:bg-muted/70'
-                )
-              "
-              @click="selectedIndex = idx; handleCopyRow(item.id)"
+              :items="clipboardContextItems(item)"
+              @select="handleClipboardContext(item, $event)"
             >
-              <Link2 v-if="item.format === 'url'" class="w-3.5 h-3.5 text-info shrink-0" :stroke-width="1.75" />
-              <Code v-else-if="item.format === 'code'" class="w-3.5 h-3.5 text-primary shrink-0" :stroke-width="1.75" />
-              <ClipboardPlus v-else class="w-3.5 h-3.5 text-muted-foreground shrink-0" :stroke-width="1.75" />
+              <div
+                role="button"
+                tabindex="0"
+                :class="
+                  cn(
+                    'group px-3 py-2 flex items-center gap-2.5 rounded-[var(--radius)] transition-colors cursor-pointer',
+                    appStore.activeClipboardId === item.id || idx === selectedIndex
+                      ? 'bg-accent/60'
+                      : 'hover:bg-muted/70'
+                  )
+                "
+                @click="selectedIndex = idx; handleCopyRow(item.id)"
+              >
+                <Link2 v-if="item.format === 'url'" class="w-4 h-4 text-info shrink-0" :stroke-width="1.75" />
+                <Code v-else-if="item.format === 'code'" class="w-4 h-4 text-primary shrink-0" :stroke-width="1.75" />
+                <ClipboardPlus v-else class="w-4 h-4 text-muted-foreground shrink-0" :stroke-width="1.75" />
 
-              <div class="flex-1 min-w-0">
-                <p class="text-[12px] leading-[17px] text-foreground line-clamp-2 break-all">
-                  {{ item.content }}
-                </p>
-              </div>
+                <div class="flex-1 min-w-0">
+                  <p class="text-[14px] leading-[21px] text-foreground line-clamp-2 break-all">
+                    {{ item.content }}
+                  </p>
+                </div>
 
-              <div class="flex items-center gap-1 shrink-0">
-                <Check v-if="copiedId === item.id" class="w-3.5 h-3.5 text-success" :stroke-width="2.25" />
-                <span v-else class="text-[11px] text-muted-foreground tabular-nums">
-                  {{ formatRelativeTime(item.lastUsedAt) }}
-                </span>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <Check v-if="copiedId === item.id" class="w-4 h-4 text-success" :stroke-width="2.25" />
+                  <span v-else class="text-[12px] text-muted-foreground tabular-nums">
+                    {{ formatRelativeTime(item.lastUsedAt) }}
+                  </span>
 
-                <div class="flex items-center gap-0.5" @click.stop>
-                  <button
-                    type="button"
-                    :aria-label="item.pinned ? '取消收藏' : '收藏'"
-                    :title="item.pinned ? '取消收藏' : '收藏'"
-                    class="w-6 h-6 rounded flex items-center justify-center hover:bg-secondary cursor-pointer"
-                    :class="item.pinned ? 'opacity-100 text-warning' : 'opacity-0 group-hover:opacity-100 text-muted-foreground'"
-                    @click="handlePin(item.id)"
-                  >
-                    <Star class="w-3.5 h-3.5" :fill="item.pinned ? 'currentColor' : 'none'" :stroke-width="1.75" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="查看详情"
-                    title="查看详情"
-                    class="opacity-0 group-hover:opacity-100 w-6 h-6 rounded flex items-center justify-center hover:bg-secondary text-muted-foreground cursor-pointer"
-                    @click="appStore.openClipboardDetail(item.id)"
-                  >
-                    <Maximize2 class="w-3 h-3" :stroke-width="1.75" />
-                  </button>
-                  <button
-                    v-if="!isSidebar"
-                    type="button"
-                    aria-label="删除"
-                    title="删除"
-                    class="opacity-0 group-hover:opacity-100 w-6 h-6 rounded flex items-center justify-center hover:bg-secondary text-destructive cursor-pointer"
-                    @click="dataStore.deleteClipboardItem(item.id)"
-                  >
-                    <Trash2 class="w-3 h-3" :stroke-width="1.75" />
-                  </button>
+                  <div class="flex items-center gap-0.5" @click.stop>
+                    <button
+                      type="button"
+                      :aria-label="item.pinned ? '取消收藏' : '收藏'"
+                      :title="item.pinned ? '取消收藏' : '收藏'"
+                      class="w-7 h-7 rounded flex items-center justify-center hover:bg-secondary cursor-pointer"
+                      :class="item.pinned ? 'opacity-100 text-warning' : 'opacity-0 group-hover:opacity-100 text-muted-foreground'"
+                      @click="handlePin(item.id)"
+                    >
+                      <Star class="w-4 h-4" :fill="item.pinned ? 'currentColor' : 'none'" :stroke-width="1.75" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="查看详情"
+                      title="查看详情"
+                      class="opacity-0 group-hover:opacity-100 w-7 h-7 rounded flex items-center justify-center hover:bg-secondary text-muted-foreground cursor-pointer"
+                      @click="appStore.openClipboardDetail(item.id)"
+                    >
+                      <Maximize2 class="w-3.5 h-3.5" :stroke-width="1.75" />
+                    </button>
+                    <button
+                      v-if="!isSidebar"
+                      type="button"
+                      aria-label="删除"
+                      title="删除"
+                      class="opacity-0 group-hover:opacity-100 w-7 h-7 rounded flex items-center justify-center hover:bg-secondary text-destructive cursor-pointer"
+                      @click="dataStore.deleteClipboardItem(item.id)"
+                    >
+                      <Trash2 class="w-3.5 h-3.5" :stroke-width="1.75" />
+                    </button>
+                  </div>
                 </div>
               </div>
-            </div>
+            </QdContextMenu>
           </div>
         </div>
 

@@ -215,4 +215,40 @@ describe('DataStore Integration (PRD A06, A07, A08, A11)', () => {
     expect(parsed.actions?.[1].type).toBe('create_calendar_batch')
     expect(parsed.actions?.[2].type).toBe('create_note')
   })
+
+  it('auto-schedules next occurrence for daily repeating reminders on completion', () => {
+    const store = useDataStore()
+    const soon = new Date(Date.now() + 60_000).toISOString()
+    const rem = store.createReminder({
+      content: '每天站会',
+      fireAtUtc: soon,
+      repeat: 'daily',
+    })
+    const { nextScheduledIso } = store.markReminderDone(rem.id)
+    expect(nextScheduledIso).not.toBeNull()
+    const updated = store.reminders.find((r) => r.id === rem.id)!
+    expect(updated.status).toBe('scheduled')
+    expect(new Date(updated.fireAtUtc).getTime()).toBeGreaterThan(new Date(soon).getTime())
+  })
+
+  it('creates single-document weekly journal and supports adding/removing days', () => {
+    const store = useDataStore()
+    const j = store.createCalendarJournal({
+      title: '本周周记',
+      kind: 'week',
+      dates: ['2026-12-07', '2026-12-08', '2026-12-09'],
+    })
+    expect(store.activeCalendarJournals).toHaveLength(1)
+    expect(j.days).toHaveLength(3)
+
+    store.addDayToJournal(j.id, '2026-12-10')
+    expect(j.days).toHaveLength(4)
+
+    store.removeDayFromJournal(j.id, j.days[0].id)
+    expect(j.days).toHaveLength(3)
+
+    store.updateJournalDay(j.id, j.days[0].id, { content: '完成接口联调', completed: true })
+    expect(j.days[0].content).toBe('完成接口联调')
+    expect(j.days[0].completed).toBe(true)
+  })
 })

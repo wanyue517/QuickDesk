@@ -5,10 +5,12 @@ import type {
   BackupPayload,
   CalendarBatch,
   CalendarEntry,
+  CalendarJournal,
   ClipboardItem,
   Draft,
   Note,
   Reminder,
+  ReminderRepeat,
   ReminderTargetType,
   Task,
   TaskCandidate,
@@ -90,6 +92,7 @@ interface PersistedState {
   reminders: Reminder[]
   calendarEntries: CalendarEntry[]
   calendarBatches: CalendarBatch[]
+  calendarJournals: CalendarJournal[]
   clipboardItems: ClipboardItem[]
   drafts: Draft[]
   settings: AppSettings
@@ -107,6 +110,7 @@ export const useDataStore = defineStore('data', () => {
   const reminders = ref<Reminder[]>([])
   const calendarEntries = ref<CalendarEntry[]>([])
   const calendarBatches = ref<CalendarBatch[]>([])
+  const calendarJournals = ref<CalendarJournal[]>([])
   const clipboardItems = ref<ClipboardItem[]>([])
   const drafts = ref<Draft[]>([])
   const settings = ref<AppSettings>(createDefaultSettings())
@@ -133,6 +137,7 @@ export const useDataStore = defineStore('data', () => {
       reminders: reminders.value,
       calendarEntries: calendarEntries.value,
       calendarBatches: calendarBatches.value,
+      calendarJournals: calendarJournals.value,
       clipboardItems: clipboardItems.value,
       drafts: drafts.value,
       settings: settings.value,
@@ -152,6 +157,7 @@ export const useDataStore = defineStore('data', () => {
         reminders.value = saved.reminders ?? []
         calendarEntries.value = saved.calendarEntries ?? []
         calendarBatches.value = saved.calendarBatches ?? []
+        calendarJournals.value = saved.calendarJournals ?? []
         clipboardItems.value = saved.clipboardItems ?? []
         drafts.value = saved.drafts ?? []
         settings.value = {
@@ -538,6 +544,7 @@ export const useDataStore = defineStore('data', () => {
     fireAtUtc: string
     targetType?: ReminderTargetType
     targetId?: string | null
+    repeat?: ReminderRepeat
   }): Reminder {
     const fireDate = new Date(input.fireAtUtc)
     if (Number.isNaN(fireDate.getTime())) {
@@ -555,6 +562,7 @@ export const useDataStore = defineStore('data', () => {
       fireAtUtc: fireDate.toISOString(),
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local',
       status: 'scheduled',
+      repeat: input.repeat ?? 'none',
       occurrenceId: createUuid(),
       snoozeCount: 0,
       createdAt: now,
@@ -566,10 +574,14 @@ export const useDataStore = defineStore('data', () => {
     return reminder
   }
 
-  function updateReminder(id: string, patch: Partial<Pick<Reminder, 'content' | 'fireAtUtc' | 'status'>>) {
+  function updateReminder(
+    id: string,
+    patch: Partial<Pick<Reminder, 'content' | 'fireAtUtc' | 'status' | 'repeat'>>
+  ) {
     const r = reminders.value.find((item) => item.id === id)
     if (!r) return
     if (typeof patch.content === 'string') r.content = patch.content.trim()
+    if (patch.repeat !== undefined) r.repeat = patch.repeat
     if (typeof patch.fireAtUtc === 'string') {
       const dt = new Date(patch.fireAtUtc)
       if (Number.isNaN(dt.getTime()) || dt.getTime() <= Date.now()) {
@@ -584,6 +596,25 @@ export const useDataStore = defineStore('data', () => {
     schedulePersist()
   }
 
+  function computeNextRepeatTime(currentIso: string, repeat: ReminderRepeat): Date | null {
+    if (repeat === 'none') return null
+    const base = new Date(currentIso)
+    const now = new Date()
+    const next = new Date(base.getTime())
+
+    const stepDays = repeat === 'weekly' ? 7 : 1
+    do {
+      next.setDate(next.getDate() + stepDays)
+      if (repeat === 'weekdays') {
+        while (next.getDay() === 0 || next.getDay() === 6) {
+          next.setDate(next.getDate() + 1)
+        }
+      }
+    } while (next.getTime() <= now.getTime())
+
+    return next
+  }
+
   function snoozeReminder(id: string, minutes = 10) {
     const r = reminders.value.find((item) => item.id === id)
     if (!r) return
@@ -596,12 +627,28 @@ export const useDataStore = defineStore('data', () => {
     schedulePersist()
   }
 
-  function markReminderDone(id: string) {
+  function markReminderDone(id: string): { nextScheduledIso: string | null } {
     const r = reminders.value.find((item) => item.id === id)
-    if (!r) return
+    if (!r) return { nextScheduledIso: null }
+
+    const repeat = r.repeat ?? 'none'
+    if (repeat !== 'none') {
+      const nextDate = computeNextRepeatTime(r.fireAtUtc, repeat)
+      if (nextDate) {
+        r.fireAtUtc = nextDate.toISOString()
+        r.status = 'scheduled'
+        r.snoozeCount = 0
+        r.occurrenceId = createUuid()
+        r.updatedAt = new Date().toISOString()
+        schedulePersist()
+        return { nextScheduledIso: r.fireAtUtc }
+      }
+    }
+
     r.status = 'done'
     r.updatedAt = new Date().toISOString()
     schedulePersist()
+    return { nextScheduledIso: null }
   }
 
   function cancelReminder(id: string) {
@@ -916,6 +963,100 @@ export const useDataStore = defineStore('data', () => {
     schedulePersist()
   }
 
+  // ==================== CALENDAR JOURNALS (Single document per week/month/custom) ====================
+  const activeCalendarJournals = computed(() =>
+    calendarJournals.value
+      .filter((j) => !j.deletedAt)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  )
+
+  function createCalendarJournal(input: {
+    title: string
+    kind: 'week' | 'month' | 'custom'
+    dates: string[]
+  }): CalendarJournal {
+    const uniqueDates = Array.from(new Set(input.dates)).sort()
+    const now = new Date().toISOString()
+    const journal: CalendarJournal = {
+      id: createUuid(),
+      title: input.title.trim() || (input.kind === 'week' ? '周记' : input.kind === 'month' ? '月记' : '区间记事'),
+      kind: input.kind,
+      days: uniqueDates.map((d) => ({
+        id: createUuid(),
+        localDate: d,
+        content: '',
+        completed: false,
+      })),
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+    }
+    calendarJournals.value.unshift(journal)
+    schedulePersist()
+    return journal
+  }
+
+  function updateCalendarJournalTitle(journalId: string, title: string) {
+    const j = calendarJournals.value.find((item) => item.id === journalId)
+    if (!j) return
+    j.title = title.trim() || j.title
+    j.updatedAt = new Date().toISOString()
+    schedulePersist()
+  }
+
+  function addDayToJournal(journalId: string, localDate: string) {
+    const j = calendarJournals.value.find((item) => item.id === journalId)
+    if (!j) return
+    if (j.days.some((d) => d.localDate === localDate)) return
+    j.days.push({
+      id: createUuid(),
+      localDate,
+      content: '',
+      completed: false,
+    })
+    j.days.sort((a, b) => a.localDate.localeCompare(b.localDate))
+    j.updatedAt = new Date().toISOString()
+    schedulePersist()
+  }
+
+  function removeDayFromJournal(journalId: string, dayId: string) {
+    const j = calendarJournals.value.find((item) => item.id === journalId)
+    if (!j) return
+    j.days = j.days.filter((d) => d.id !== dayId)
+    j.updatedAt = new Date().toISOString()
+    schedulePersist()
+  }
+
+  function updateJournalDay(
+    journalId: string,
+    dayId: string,
+    patch: Partial<{ content: string; completed: boolean }>
+  ) {
+    const j = calendarJournals.value.find((item) => item.id === journalId)
+    if (!j) return
+    const day = j.days.find((d) => d.id === dayId)
+    if (!day) return
+    if (typeof patch.content === 'string') day.content = patch.content
+    if (typeof patch.completed === 'boolean') day.completed = patch.completed
+    j.updatedAt = new Date().toISOString()
+    schedulePersist()
+  }
+
+  function softDeleteCalendarJournal(journalId: string) {
+    const j = calendarJournals.value.find((item) => item.id === journalId)
+    if (!j) return
+    j.deletedAt = new Date().toISOString()
+    schedulePersist()
+  }
+
+  function restoreCalendarJournal(journalId: string) {
+    const j = calendarJournals.value.find((item) => item.id === journalId)
+    if (!j) return
+    j.deletedAt = null
+    j.updatedAt = new Date().toISOString()
+    schedulePersist()
+  }
+
   // ==================== CLIPBOARD ====================
   const sortedClipboardItems = computed(() =>
     [...clipboardItems.value].sort((a, b) => b.lastUsedAt.localeCompare(a.lastUsedAt))
@@ -1196,6 +1337,7 @@ export const useDataStore = defineStore('data', () => {
     reminders,
     calendarEntries,
     calendarBatches,
+    calendarJournals,
     clipboardItems,
     drafts,
     settings,
@@ -1205,6 +1347,7 @@ export const useDataStore = defineStore('data', () => {
     activeReminders,
     dueReminders,
     activeCalendarEntries,
+    activeCalendarJournals,
     sortedClipboardItems,
     normalClipboardCount,
     pinnedClipboardCount,
@@ -1247,6 +1390,13 @@ export const useDataStore = defineStore('data', () => {
     createCalendarBatch,
     createCalendarEntriesFromDates,
     undoCalendarBatch,
+    createCalendarJournal,
+    updateCalendarJournalTitle,
+    addDayToJournal,
+    removeDayFromJournal,
+    updateJournalDay,
+    softDeleteCalendarJournal,
+    restoreCalendarJournal,
     captureClipboardText,
     copyClipboardItem,
     togglePinClipboardItem,

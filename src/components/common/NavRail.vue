@@ -53,7 +53,7 @@ const navItems: NavItem[] = [
           :aria-current="appStore.activeTab === item.id ? 'page' : undefined"
           :class="
             cn(
-              'relative w-10 h-10 rounded-[var(--radius)] flex items-center justify-center transition-all duration-120 cursor-pointer shrink-0',
+              'relative w-11 h-11 rounded-[var(--radius)] flex items-center justify-center transition-all duration-120 cursor-pointer shrink-0',
               'focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-1',
               appStore.activeTab === item.id
                 ? 'bg-accent text-accent-foreground shadow-2xs before:content-[\'\'] before:absolute before:left-0 before:top-2 before:bottom-2 before:w-[3px] before:rounded-r-full before:bg-primary'
@@ -62,7 +62,7 @@ const navItems: NavItem[] = [
           "
           @click="appStore.navigateTab(item.id)"
         >
-          <component :is="item.icon" class="w-[21px] h-[21px]" :stroke-width="1.75" />
+          <component :is="item.icon" class="w-[22px] h-[22px]" :stroke-width="1.75" />
           <span
             v-if="item.id === 'reminders' && dataStore.dueReminders.length > 0"
             class="absolute top-2 right-2 w-2 h-2 rounded-full bg-warning"
@@ -81,7 +81,7 @@ const navItems: NavItem[] = [
           :aria-current="appStore.activeTab === 'settings' ? 'page' : undefined"
           :class="
             cn(
-              'w-10 h-10 rounded-[var(--radius)] flex items-center justify-center transition-colors duration-120 cursor-pointer',
+              'w-11 h-11 rounded-[var(--radius)] flex items-center justify-center transition-colors duration-120 cursor-pointer',
               'focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-1',
               appStore.activeTab === 'settings'
                 ? 'bg-accent text-accent-foreground shadow-2xs'
@@ -90,7 +90,7 @@ const navItems: NavItem[] = [
           "
           @click="appStore.openSettings()"
         >
-          <Settings class="w-[21px] h-[21px]" :stroke-width="1.75" />
+          <Settings class="w-[22px] h-[22px]" :stroke-width="1.75" />
         </button>
       </QdTooltip>
     </div>

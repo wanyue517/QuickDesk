@@ -43,13 +43,13 @@ function pickMinute(m: string) {
         type="button"
         :class="
           cn(
-            'inline-flex items-center gap-1.5 h-8 px-2.5 text-[12px] rounded-[var(--radius)]',
+            'inline-flex items-center gap-2 h-9 px-3 text-[14px] rounded-[var(--radius)]',
             'bg-card text-foreground border border-input/90 shadow-2xs hover:border-ring/60 transition-colors cursor-pointer tabular-nums',
             props.class
           )
         "
       >
-        <Clock class="w-3.5 h-3.5 text-muted-foreground shrink-0" :stroke-width="1.75" />
+        <Clock class="w-4 h-4 text-muted-foreground shrink-0" :stroke-width="1.75" />
         <span>{{ modelValue || '09:00' }}</span>
       </button>
     </template>

@@ -39,6 +39,7 @@ export const useAppStore = defineStore('app', () => {
 
   const activeCalendarDate = ref<string>(todayLocalDate())
   const activeCalendarEntryId = ref<string | null>(null)
+  const activeJournalId = ref<string | null>(null)
   const activeClipboardId = ref<string | null>(null)
   const secondarySidebarCollapsed = ref(false)
   const activeSettingsSection = ref<
@@ -71,8 +72,10 @@ export const useAppStore = defineStore('app', () => {
     return 'W01'
   })
 
+  // Never force-resize the window on navigation so user-adjusted window size is always preserved.
   async function syncWindowMode() {
-    await nativeBridge.setWindowMode(windowMode.value)
+    // Intentionally a no-op to preserve user's manual window dimensions across views.
+    void nativeBridge
   }
 
   function navigateTab(tab: NavTab) {
@@ -103,6 +106,7 @@ export const useAppStore = defineStore('app', () => {
       case 'calendar':
         currentPage.value = 'U10'
         activeCalendarEntryId.value = null
+        activeJournalId.value = null
         break
       case 'clipboard':
         currentPage.value = 'U13'
@@ -112,7 +116,12 @@ export const useAppStore = defineStore('app', () => {
         currentPage.value = 'U19'
         break
     }
-    void syncWindowMode()
+  }
+
+  function openCalendarJournal(journalId: string) {
+    activeTab.value = 'calendar'
+    activeJournalId.value = journalId
+    currentPage.value = 'U10'
   }
 
   function openNoteEditor(noteId: string) {
@@ -320,6 +329,7 @@ export const useAppStore = defineStore('app', () => {
     activeReminderTarget,
     activeCalendarDate,
     activeCalendarEntryId,
+    activeJournalId,
     activeClipboardId,
     secondarySidebarCollapsed,
     activeSettingsSection,
@@ -340,6 +350,7 @@ export const useAppStore = defineStore('app', () => {
     closeBatchTodoPreview,
     openReminderForm,
     openCalendarEntryEditor,
+    openCalendarJournal,
     openCalendarBatch,
     openClipboardDetail,
     openSettings,

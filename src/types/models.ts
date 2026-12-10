@@ -69,6 +69,7 @@ export interface TaskGroup {
 
 export type ReminderTargetType = 'standalone' | 'note' | 'task' | 'calendar'
 export type ReminderStatus = 'scheduled' | 'due' | 'snoozed' | 'done' | 'cancelled'
+export type ReminderRepeat = 'none' | 'daily' | 'weekdays' | 'weekly'
 
 export interface Reminder {
   id: string
@@ -78,8 +79,26 @@ export interface Reminder {
   fireAtUtc: string // ISO UTC string
   timezone: string
   status: ReminderStatus
+  repeat?: ReminderRepeat
   occurrenceId: string
   snoozeCount: number
+  createdAt: string
+  updatedAt: string
+  deletedAt: string | null
+}
+
+export interface CalendarJournalDay {
+  id: string
+  localDate: string // YYYY-MM-DD
+  content: string
+  completed: boolean
+}
+
+export interface CalendarJournal {
+  id: string
+  title: string
+  kind: 'week' | 'month' | 'custom'
+  days: CalendarJournalDay[]
   createdAt: string
   updatedAt: string
   deletedAt: string | null

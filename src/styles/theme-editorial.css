@@ -26,19 +26,19 @@
   --app-rail: #eae6db;
   --app-editor: #fdfbf5;
   --app-code: #eeeae0;
-  --radius: 6px;
+  --radius: 8px;
   --app-window-radius: 12px;
-  --app-popover-radius: 10px;
-  --app-titlebar-height: 38px;
-  --app-rail-width: 60px;
-  --app-content-padding: 14px;
-  --app-row-height: 36px;
-  --app-control-height: 32px;
-  --app-ai-width: 300px;
-  --app-font: 'PingFang SC', 'Hiragino Sans GB', 'Segoe UI Variable', 'Microsoft YaHei UI', sans-serif;
+  --app-popover-radius: 12px;
+  --app-titlebar-height: 42px;
+  --app-rail-width: 64px;
+  --app-content-padding: 16px;
+  --app-row-height: 42px;
+  --app-control-height: 36px;
+  --app-ai-width: 336px;
+  --app-font: 'PingFang SC', 'PingFangSC-Regular', 'HarmonyOS Sans SC', 'MiSans', 'Microsoft YaHei UI', sans-serif;
   --app-font-mono: 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
-  --app-font-size: 13px;
-  --app-line-height: 19px;
+  --app-font-size: 14px;
+  --app-line-height: 22px;
 }
 .dark {
   color-scheme: dark;

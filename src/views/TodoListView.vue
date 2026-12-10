@@ -18,6 +18,7 @@ import TodoDetailView from '@/views/TodoDetailView.vue'
 import QdButton from '@/components/ui/QdButton.vue'
 import QdCheckbox from '@/components/ui/QdCheckbox.vue'
 import QdDropdown, { type DropdownActionItem } from '@/components/ui/QdDropdown.vue'
+import QdContextMenu from '@/components/ui/QdContextMenu.vue'
 import { useAppStore } from '@/stores/useAppStore'
 import { useDataStore } from '@/stores/useDataStore'
 import { useImeGuard } from '@/utils/ime'
@@ -179,14 +180,14 @@ function handleTaskAction(task: Task, actionId: string) {
         </template>
       </PageHeader>
 
-      <div class="shrink-0 mb-2 flex items-center gap-1 bg-card border border-input/90 focus-within:border-ring rounded-[var(--radius)] px-2.5 h-8 shadow-2xs">
+      <div class="shrink-0 mb-2.5 flex items-center gap-1.5 bg-card border border-input/90 focus-within:border-ring rounded-[var(--radius)] px-3 h-9 shadow-2xs">
         <input
           ref="quickInputRef"
           v-model="quickInput"
           type="text"
           placeholder="添加待办…"
           aria-label="添加待办"
-          class="flex-1 min-w-0 bg-transparent text-[13px] leading-[19px] text-foreground placeholder:text-muted-foreground outline-none"
+          class="flex-1 min-w-0 bg-transparent text-[14px] leading-[22px] text-foreground placeholder:text-muted-foreground outline-none"
           @compositionstart="onCompositionStart"
           @compositionend="onCompositionEnd"
           @keydown="onQuickKeydown"
@@ -195,12 +196,12 @@ function handleTaskAction(task: Task, actionId: string) {
         <QdButton
           variant="ghost"
           size="icon"
-          class="h-6 w-6"
+          class="h-7 w-7"
           title="添加"
           aria-label="添加"
           @click="handleQuickAdd"
         >
-          <Plus class="w-3.5 h-3.5 text-primary" :stroke-width="2" />
+          <Plus class="w-4 h-4 text-primary" :stroke-width="2" />
         </QdButton>
       </div>
 
@@ -293,50 +294,55 @@ function handleTaskAction(task: Task, actionId: string) {
         </div>
 
         <!-- Ungrouped Tasks -->
-        <div v-if="ungroupedTasks.length > 0" class="space-y-0.5">
-          <div
+        <div v-if="ungroupedTasks.length > 0" class="space-y-1">
+          <QdContextMenu
             v-for="task in ungroupedTasks"
             :key="task.id"
-            :class="
-              cn(
-                'group h-[var(--app-row-height)] px-1.5 flex items-center gap-2 rounded-[var(--radius)] transition-colors',
-                appStore.activeTaskId === task.id
-                  ? 'bg-accent text-accent-foreground'
-                  : 'hover:bg-muted/70'
-              )
-            "
+            :items="taskMenuItems(task)"
+            @select="handleTaskAction(task, $event)"
           >
-            <QdCheckbox
-              :model-value="task.status === 'completed'"
-              :aria-label="`完成 ${task.title}`"
-              @update:model-value="handleToggleTask(task)"
-            />
-            <button
-              type="button"
-              class="flex-1 min-w-0 text-left truncate text-[13px] leading-[19px] cursor-pointer"
-              :class="task.status === 'completed' ? 'line-through text-muted-foreground' : ''"
-              @click="appStore.openTaskDetail(task.id, null)"
+            <div
+              :class="
+                cn(
+                  'group min-h-[var(--app-row-height)] px-3 py-2 flex items-center gap-2.5 rounded-[var(--radius)] transition-colors',
+                  appStore.activeTaskId === task.id
+                    ? 'bg-accent text-accent-foreground'
+                    : 'hover:bg-muted/70'
+                )
+              "
             >
-              {{ task.title }}
-            </button>
-            <Pin v-if="task.pinned && !isSidebar" class="w-3 h-3 text-primary shrink-0" :stroke-width="1.75" />
-            <span v-if="task.dueDate && !isSidebar" class="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground tabular-nums shrink-0">
-              <Calendar class="w-3 h-3" :stroke-width="1.75" />
-              {{ task.dueDate.slice(5) }}
-            </span>
-            <Bell v-if="hasActiveReminder(task.id) && !isSidebar" class="w-3 h-3 text-warning shrink-0" :stroke-width="1.75" />
-            <div v-if="!isSidebar" class="w-6 flex justify-end shrink-0">
-              <QdDropdown :items="taskMenuItems(task)" @select="handleTaskAction(task, $event)">
-                <button
-                  type="button"
-                  aria-label="更多"
-                  class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 w-6 h-6 rounded flex items-center justify-center hover:bg-secondary cursor-pointer"
-                >
-                  <MoreHorizontal class="w-3.5 h-3.5 text-muted-foreground" :stroke-width="1.75" />
-                </button>
-              </QdDropdown>
+              <QdCheckbox
+                :model-value="task.status === 'completed'"
+                :aria-label="`完成 ${task.title}`"
+                @update:model-value="handleToggleTask(task)"
+              />
+              <button
+                type="button"
+                class="flex-1 min-w-0 text-left truncate text-[14px] leading-[22px] cursor-pointer"
+                :class="task.status === 'completed' ? 'line-through text-muted-foreground' : ''"
+                @click="appStore.openTaskDetail(task.id, null)"
+              >
+                {{ task.title }}
+              </button>
+              <Pin v-if="task.pinned && !isSidebar" class="w-3.5 h-3.5 text-primary shrink-0" :stroke-width="1.75" />
+              <span v-if="task.dueDate && !isSidebar" class="inline-flex items-center gap-1 text-[12px] text-muted-foreground tabular-nums shrink-0">
+                <Calendar class="w-3.5 h-3.5" :stroke-width="1.75" />
+                {{ task.dueDate.slice(5) }}
+              </span>
+              <Bell v-if="hasActiveReminder(task.id) && !isSidebar" class="w-3.5 h-3.5 text-warning shrink-0" :stroke-width="1.75" />
+              <div v-if="!isSidebar" class="w-7 flex justify-end shrink-0">
+                <QdDropdown :items="taskMenuItems(task)" @select="handleTaskAction(task, $event)">
+                  <button
+                    type="button"
+                    aria-label="更多"
+                    class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 w-7 h-7 rounded flex items-center justify-center hover:bg-secondary cursor-pointer"
+                  >
+                    <MoreHorizontal class="w-4 h-4 text-muted-foreground" :stroke-width="1.75" />
+                  </button>
+                </QdDropdown>
+              </div>
             </div>
-          </div>
+          </QdContextMenu>
         </div>
 
         <!-- Collapsible Completed Section -->

@@ -8,7 +8,7 @@ withDefaults(
     sidebarWidthClass?: string
   }>(),
   {
-    sidebarWidthClass: 'w-[236px]',
+    sidebarWidthClass: 'w-[256px]',
   }
 )
 

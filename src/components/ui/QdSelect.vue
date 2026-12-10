@@ -47,7 +47,7 @@ const currentLabel = computed(
       :aria-label="ariaLabel"
       :class="
         cn(
-          'inline-flex items-center justify-between gap-2 h-8 px-2.5 text-[12px] rounded-[var(--radius)]',
+          'inline-flex items-center justify-between gap-2 h-9 px-3 text-[14px] rounded-[var(--radius)]',
           'bg-card text-foreground border border-input/90 shadow-2xs hover:border-ring/60 transition-colors cursor-pointer',
           'focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-0',
           props.class
@@ -55,21 +55,21 @@ const currentLabel = computed(
       "
     >
       <SelectValue :placeholder="placeholder">{{ currentLabel }}</SelectValue>
-      <ChevronDown class="w-3.5 h-3.5 text-muted-foreground shrink-0" :stroke-width="1.75" />
+      <ChevronDown class="w-4 h-4 text-muted-foreground shrink-0" :stroke-width="1.75" />
     </SelectTrigger>
 
     <SelectPortal>
       <SelectContent
         position="popper"
         :side-offset="4"
-        class="z-50 min-w-[var(--reka-select-trigger-width)] max-h-56 overflow-hidden rounded-[var(--app-popover-radius)] bg-popover text-popover-foreground border border-border shadow-lg p-1"
+        class="z-50 min-w-[var(--reka-select-trigger-width)] max-h-60 overflow-hidden rounded-[var(--app-popover-radius)] bg-popover text-popover-foreground border border-border shadow-lg p-1.5"
       >
         <SelectViewport>
           <SelectItem
             v-for="opt in options"
             :key="opt.value"
             :value="opt.value"
-            class="flex items-center justify-between gap-2 px-2 py-1.5 text-[12px] rounded-[var(--radius)] cursor-pointer select-none outline-none data-[highlighted]:bg-muted data-[state=checked]:bg-accent data-[state=checked]:text-accent-foreground data-[state=checked]:font-medium"
+            class="flex items-center justify-between gap-2 px-2.5 py-2 text-[14px] rounded-[var(--radius)] cursor-pointer select-none outline-none data-[highlighted]:bg-muted data-[state=checked]:bg-accent data-[state=checked]:text-accent-foreground data-[state=checked]:font-medium"
           >
             <SelectItemText>{{ opt.label }}</SelectItemText>
             <SelectItemIndicator>

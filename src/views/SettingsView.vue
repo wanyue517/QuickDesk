@@ -10,7 +10,7 @@ import QdSelect from '@/components/ui/QdSelect.vue'
 import QdTimePicker from '@/components/ui/QdTimePicker.vue'
 import { useAppStore } from '@/stores/useAppStore'
 import { useDataStore, createDefaultSettings } from '@/stores/useDataStore'
-import { nativeBridge } from '@/services/bridge'
+import { isTauriRuntime, nativeBridge } from '@/services/bridge'
 import { testAiConnection, type AiTestResult } from '@/services/aiClient'
 import {
   availableUpdate,
@@ -31,10 +31,36 @@ const sections = [
   { id: 'appearance', label: '外观主题' },
   { id: 'reminders', label: '提醒' },
   { id: 'clipboard', label: '剪贴板' },
+  { id: 'selection', label: '划词与翻译' },
   { id: 'ai', label: 'AI 助手' },
   { id: 'data', label: '数据管理' },
   { id: 'about', label: '关于' },
 ] as const
+
+const translationProviderOptions = [
+  { value: 'builtin', label: '内置翻译' },
+  { value: 'ai', label: 'AI 翻译（使用已配置模型）' },
+  { value: 'custom', label: '自定义接口' },
+]
+
+const translationTargetOptions = [
+  { value: 'auto', label: '自动中英互译' },
+  { value: 'zh', label: '始终译为中文' },
+  { value: 'en', label: '始终译为英文' },
+]
+
+async function toggleGlobalSelection(val: boolean) {
+  dataStore.updateSettings({ globalSelectionEnabled: val })
+  if (isTauriRuntime()) {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core')
+      await invoke('set_global_selection_enabled', { enabled: val })
+    } catch {
+      // ignore
+    }
+  }
+  appStore.showToast(val ? '已开启全局划词工具栏' : '已关闭全局划词工具栏', { duration: 1600 })
+}
 
 const themePresets: Array<{
   id: AppSettings['theme']
@@ -497,6 +523,55 @@ function confirmRestore() {
           </div>
         </template>
 
+        <!-- Global Selection & Translation -->
+        <template v-else-if="appStore.activeSettingsSection === 'selection'">
+          <div class="space-y-3.5">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <div class="font-medium text-foreground">全局划词工具栏</div>
+                <div class="text-[12px] text-muted-foreground">在其他软件中选中文字后弹出快捷操作条</div>
+              </div>
+              <QdSwitch
+                :model-value="dataStore.settings.globalSelectionEnabled"
+                aria-label="全局划词工具栏"
+                @update:model-value="toggleGlobalSelection"
+              />
+            </div>
+
+            <div class="flex items-center justify-between gap-2 pt-2.5 border-t border-border/60">
+              <span class="font-medium text-foreground">翻译源</span>
+              <QdSelect
+                :model-value="dataStore.settings.translationProvider"
+                :options="translationProviderOptions"
+                class="w-52"
+                @update:model-value="dataStore.updateSettings({ translationProvider: $event as 'builtin' | 'ai' | 'custom' })"
+              />
+            </div>
+
+            <div class="flex items-center justify-between gap-2 pt-2.5 border-t border-border/60">
+              <span class="font-medium text-foreground">目标语言</span>
+              <QdSelect
+                :model-value="dataStore.settings.translationTargetLang"
+                :options="translationTargetOptions"
+                class="w-52"
+                @update:model-value="dataStore.updateSettings({ translationTargetLang: $event as 'auto' | 'zh' | 'en' })"
+              />
+            </div>
+
+            <div
+              v-if="dataStore.settings.translationProvider === 'custom'"
+              class="pt-2.5 border-t border-border/60 space-y-1.5"
+            >
+              <label class="block text-[12px] text-muted-foreground">自定义翻译接口地址</label>
+              <QdInput
+                :model-value="dataStore.settings.customTranslationUrl"
+                placeholder="https://example.com/translate?q={text}&to={to}"
+                @update:model-value="dataStore.updateSettings({ customTranslationUrl: $event })"
+              />
+            </div>
+          </div>
+        </template>
+
         <!-- AI Settings -->
         <template v-else-if="appStore.activeSettingsSection === 'ai'">
           <div class="space-y-3">
@@ -611,7 +686,7 @@ function confirmRestore() {
           <div class="space-y-3">
             <div class="p-3 bg-card border border-border rounded-[var(--radius)] space-y-1">
               <div class="text-[14px] font-semibold text-foreground">QuickDesk</div>
-              <div class="text-[12px] text-muted-foreground">版本 0.1.6</div>
+              <div class="text-[12px] text-muted-foreground">版本 0.1.7</div>
               <p class="text-[12px] text-muted-foreground leading-[18px]">
                 轻量、快速的个人桌面笔记与效率工具。
               </p>

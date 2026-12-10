@@ -58,6 +58,10 @@ export function createDefaultSettings(): AppSettings {
     aiTimeoutMs: 30000,
     aiSendOnEnter: true,
     aiPrivacyConsentGiven: false,
+    globalSelectionEnabled: true,
+    translationProvider: 'builtin',
+    translationTargetLang: 'auto',
+    customTranslationUrl: '',
     shortcuts: [
       {
         id: 'toggle_window',

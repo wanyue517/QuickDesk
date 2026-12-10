@@ -1,9 +1,11 @@
 mod clipboard;
 mod db;
 mod secrets;
+mod selection;
 
 use clipboard::ClipboardGuard;
 use db::DbState;
+use selection::SelectionWatcherState;
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -117,6 +119,86 @@ async fn ai_chat_proxy(
     let status = res.status().as_u16();
     let body = res.text().await.unwrap_or_default();
     Ok(AiHttpResponse { status, body })
+}
+
+#[tauri::command]
+async fn http_get_proxy(url: String) -> Result<String, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let res = client
+        .get(&url)
+        .header("User-Agent", "QuickDesk/0.1")
+        .send()
+        .await
+        .map_err(|e| format!("网络请求失败: {e}"))?;
+    if !res.status().is_success() {
+        return Err(format!("HTTP {}", res.status().as_u16()));
+    }
+    res.text().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_global_selection_enabled(
+    state: State<SelectionWatcherState>,
+    enabled: bool,
+) -> Result<(), String> {
+    state.set_enabled(enabled);
+    Ok(())
+}
+
+#[tauri::command]
+fn resize_selection_toolbar(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("selection-toolbar") {
+        win.set_size(LogicalSize::new(width, height))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn hide_selection_toolbar(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("selection-toolbar") {
+        let _ = win.hide();
+    }
+    Ok(())
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SelectionActionPayload {
+    action: String,
+    text: String,
+    fire_at_utc: Option<String>,
+}
+
+#[tauri::command]
+fn dispatch_selection_action(
+    app: AppHandle,
+    action: String,
+    text: String,
+    fire_at_utc: Option<String>,
+    show_main: bool,
+) -> Result<(), String> {
+    if let Some(tb) = app.get_webview_window("selection-toolbar") {
+        let _ = tb.hide();
+    }
+    if show_main {
+        if let Some(main_win) = app.get_webview_window("main") {
+            let _ = main_win.show();
+            let _ = main_win.set_focus();
+        }
+    }
+    let _ = app.emit(
+        "quickdesk://selection-action",
+        SelectionActionPayload {
+            action,
+            text,
+            fire_at_utc,
+        },
+    );
+    Ok(())
 }
 
 #[tauri::command]
@@ -261,7 +343,9 @@ pub fn run() {
 
             let cb_guard = ClipboardGuard::new();
             cb_guard.spawn_watcher(app.handle().clone());
+            selection::spawn_global_selection_watcher(app.handle().clone(), cb_guard.clone());
             app.manage(cb_guard);
+            app.manage(SelectionWatcherState::new(true));
 
             let _ = build_tray(app.handle());
 
@@ -292,6 +376,11 @@ pub fn run() {
             has_ai_api_key,
             get_ai_api_key_internal,
             ai_chat_proxy,
+            http_get_proxy,
+            set_global_selection_enabled,
+            resize_selection_toolbar,
+            hide_selection_toolbar,
+            dispatch_selection_action,
             set_autostart,
             send_reminder_notification,
             register_global_shortcut,

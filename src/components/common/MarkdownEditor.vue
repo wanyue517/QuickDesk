@@ -15,6 +15,7 @@ import {
   ListTodo,
   Bell,
   Sparkles,
+  Languages,
 } from 'lucide-vue-next'
 import QdButton from '@/components/ui/QdButton.vue'
 import QdTooltip from '@/components/ui/QdTooltip.vue'
@@ -22,6 +23,8 @@ import QdDropdown, { type DropdownActionItem } from '@/components/ui/QdDropdown.
 import { renderMarkdownToSafeHtml, toggleMarkdownTaskLine } from '@/utils/markdown'
 import { useImeGuard } from '@/utils/ime'
 import { nativeBridge } from '@/services/bridge'
+import { translateText } from '@/services/translator'
+import { useDataStore } from '@/stores/useDataStore'
 
 const props = withDefaults(
   defineProps<{
@@ -58,6 +61,7 @@ const emit = defineEmits<{
 }>()
 
 const { onCompositionStart, onCompositionEnd, shouldIgnoreKey } = useImeGuard()
+const dataStore = useDataStore()
 
 // Default visual WYSIWYG-like split/preview toggle; editing happens in lossless Markdown engine
 const mode = ref<'visual' | 'source'>('visual')
@@ -67,6 +71,26 @@ const textareaRef = ref<HTMLTextAreaElement | null>(null)
 // Selection floating bar state
 const selectedText = ref('')
 const selectionRange = ref<{ start: number; end: number }>({ start: 0, end: 0 })
+const inlineTranslation = ref<string | null>(null)
+const inlineTranslating = ref(false)
+
+async function translateSelectionInline() {
+  if (!selectedText.value || inlineTranslating.value) return
+  inlineTranslating.value = true
+  inlineTranslation.value = '翻译中…'
+  const res = await translateText(selectedText.value, {
+    provider: dataStore.settings.translationProvider,
+    targetLang: dataStore.settings.translationTargetLang,
+    customUrl: dataStore.settings.customTranslationUrl,
+    aiConfig: {
+      baseUrl: dataStore.settings.aiBaseUrl,
+      model: dataStore.settings.aiModel,
+      timeoutMs: dataStore.settings.aiTimeoutMs,
+    },
+  })
+  inlineTranslating.value = false
+  inlineTranslation.value = res.ok ? res.translatedText : res.error || '翻译失败'
+}
 
 // Undo / Redo local stack for lossless toolbar operations
 const history = ref<string[]>([props.modelValue])
@@ -318,9 +342,20 @@ defineExpose({ focusEditor })
       <button type="button" class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded hover:bg-muted cursor-pointer" @click="emit('createReminder', selectedText)">
         <Bell class="w-3 h-3" /> 提醒
       </button>
+      <button type="button" class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded hover:bg-muted cursor-pointer" @click="translateSelectionInline">
+        <Languages class="w-3 h-3 text-info" /> 翻译
+      </button>
       <button type="button" class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-primary font-medium hover:bg-accent cursor-pointer" @click="triggerAi(true)">
         <Sparkles class="w-3 h-3" /> AI
       </button>
+    </div>
+
+    <div
+      v-if="inlineTranslation"
+      class="mx-2.5 mb-1.5 px-2.5 py-1.5 rounded-[var(--radius)] bg-popover border border-border text-[13px] flex items-start justify-between gap-2 shadow-2xs"
+    >
+      <span class="text-foreground select-text break-words">{{ inlineTranslation }}</span>
+      <button type="button" class="text-[12px] text-muted-foreground hover:text-foreground cursor-pointer shrink-0" @click="inlineTranslation = null">关闭</button>
     </div>
 
     <!-- Main Editor Body -->

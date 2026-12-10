@@ -13,6 +13,7 @@ import {
 } from '@/utils/markdown'
 import { useDataStore } from '@/stores/useDataStore'
 import { buildAiSystemPrompt, parseStructuredAiOutput } from '@/services/aiClient'
+import { detectTargetLanguage, translateText } from '@/services/translator'
 
 describe('Smart Todo Splitter (Interaction Design 5.2 & PRD A03)', () => {
   it('splits explicit numbered list with high confidence', () => {
@@ -263,5 +264,17 @@ describe('DataStore Integration (PRD A06, A07, A08, A11)', () => {
     expect(parsed.kind).toBe('actions')
     expect(parsed.actions).toHaveLength(1)
     expect(parsed.actions?.[0].type).toBe('create_journal')
+  })
+
+  it('auto-detects translation direction and translates offline glossary words', async () => {
+    expect(detectTargetLanguage('配置数据库', 'auto')).toBe('en')
+    expect(detectTargetLanguage('database', 'auto')).toBe('zh')
+
+    const res = await translateText('database', {
+      provider: 'builtin',
+      targetLang: 'auto',
+    })
+    expect(res.ok).toBe(true)
+    expect(res.translatedText).toBe('数据库')
   })
 })

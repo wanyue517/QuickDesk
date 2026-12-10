@@ -1,6 +1,9 @@
 use arboard::Clipboard;
 use serde::Serialize;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 use std::thread;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
@@ -12,15 +15,22 @@ pub struct ClipboardChangedPayload {
     pub source_hint: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct ClipboardGuard {
     pub last_self_written: Arc<Mutex<Option<String>>>,
+    pub suppress_watcher: Arc<AtomicBool>,
 }
 
 impl ClipboardGuard {
     pub fn new() -> Self {
         Self {
             last_self_written: Arc::new(Mutex::new(None)),
+            suppress_watcher: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    pub fn set_suppress(&self, suppress: bool) {
+        self.suppress_watcher.store(suppress, Ordering::SeqCst);
     }
 
     pub fn write_text(&self, text: &str) -> Result<(), String> {
@@ -40,21 +50,25 @@ impl ClipboardGuard {
         }
     }
 
-    /// Background clipboard content-change watcher (PRD F07).
-    /// Only reacts to content changes; suppresses self-written echoes.
+    /// Background clipboard content-change watcher.
+    /// Suppresses self-written echoes and transient global-selection probes.
     pub fn spawn_watcher(&self, app: AppHandle) {
         let last_self = Arc::clone(&self.last_self_written);
+        let suppress = Arc::clone(&self.suppress_watcher);
         thread::spawn(move || {
             let mut prev_text = String::new();
             loop {
                 thread::sleep(Duration::from_millis(800));
+                if suppress.load(Ordering::SeqCst) {
+                    continue;
+                }
                 let Ok(mut cb) = Clipboard::new() else {
                     continue;
                 };
                 let Ok(current) = cb.get_text() else {
                     continue;
                 };
-                if current.is_empty() || current == prev_text {
+                if current.is_empty() || current == prev_text || current == "__QD_SEL_PROBE__" {
                     continue;
                 }
                 prev_text = current.clone();

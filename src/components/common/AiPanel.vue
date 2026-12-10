@@ -401,22 +401,24 @@ function onPromptKeydown(e: KeyboardEvent) {
     <div class="h-7 shrink-0 flex items-center justify-between gap-2 mb-2">
       <div class="flex items-center gap-1.5">
         <Sparkles class="w-4 h-4 text-primary" :stroke-width="1.75" />
-        <span class="text-[13px] font-semibold text-foreground">AI 智能助手</span>
+        <span class="text-[13px] font-semibold text-foreground">AI 助手</span>
       </div>
-      <QdButton variant="ghost" size="icon" class="h-6 w-6" title="关闭 AI 侧栏 (Esc)" aria-label="关闭 AI 侧栏" @click="appStore.closeAiPanel()">
+      <QdButton variant="ghost" size="icon" class="h-6 w-6" title="关闭" aria-label="关闭" @click="appStore.closeAiPanel()">
         <X class="w-3.5 h-3.5 text-muted-foreground" :stroke-width="1.75" />
       </QdButton>
     </div>
 
-    <!-- Context scope chip -->
-    <div class="shrink-0 mb-2 flex items-center justify-between gap-1 px-2.5 py-1.5 rounded-[var(--radius)] bg-card border border-border/80 text-[11px] shadow-2xs">
+    <!-- Context scope chip (only shown when referencing a note or selection) -->
+    <div
+      v-if="hasContext"
+      class="shrink-0 mb-2 flex items-center justify-between gap-1 px-2.5 py-1.5 rounded-[var(--radius)] bg-card border border-border/80 text-[11px] shadow-2xs"
+    >
       <span class="text-muted-foreground truncate">
-        发送范围：<strong class="text-foreground font-medium">{{ appStore.aiContext?.label || '无上下文（自动识别意图）' }}</strong>
+        已引用：<strong class="text-foreground font-medium">{{ appStore.aiContext?.label }}</strong>
       </span>
       <button
-        v-if="hasContext"
         type="button"
-        aria-label="移除上下文"
+        aria-label="取消引用"
         class="text-muted-foreground hover:text-foreground cursor-pointer shrink-0"
         @click="removeContext"
       >
@@ -430,11 +432,11 @@ function onPromptKeydown(e: KeyboardEvent) {
       class="flex-1 flex flex-col items-center justify-center text-center gap-2.5 px-3"
     >
       <p class="text-[12px] leading-[18px] text-muted-foreground">
-        尚未配置 AI 接口。本地笔记、待办、提醒与剪贴板均可正常离线使用。
+        暂未配置 AI 服务
       </p>
       <QdButton variant="primary" size="sm" @click="appStore.openSettings('ai')">
         <Settings class="w-3.5 h-3.5" />
-        <span>配置 API</span>
+        <span>前往设置</span>
       </QdButton>
     </div>
 
@@ -461,7 +463,7 @@ function onPromptKeydown(e: KeyboardEvent) {
           v-if="!outputText && !streaming && !errorMessage"
           class="text-[12px] leading-[19px] text-muted-foreground py-2"
         >
-          直接说出想法即可自动识别类型，例如：「明天早上9点提醒我配置数据库」「下周工作日每天写复盘」「帮我建3条发布待办」。
+          试试对我说：「明天早上9点提醒我配置数据库」或「创建下周工作复盘」。
         </p>
 
         <!-- Streaming indicator -->
@@ -469,7 +471,7 @@ function onPromptKeydown(e: KeyboardEvent) {
           v-if="streaming && !outputText"
           class="p-2.5 rounded-[var(--radius)] bg-card border border-border text-[12px] text-muted-foreground"
         >
-          正在理解你的意图并生成执行方案…
+          思考中…
         </div>
 
         <!-- Error Banner -->

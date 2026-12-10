@@ -23,10 +23,10 @@ const oneHourDisplay = computed(() =>
 
 const footerHint = computed(() => {
   if (errorHint.value) return errorHint.value
-  if (hoveredTarget.value === 'note') return '松开鼠标：保留原文并创建笔记'
-  if (hoveredTarget.value === 'todo') return '松开后智能拆分待办'
-  if (hoveredTarget.value === 'reminder') return `松开鼠标：设置 ${oneHourDisplay.value} 提醒`
-  return '拖到上方任一目标保存，移出窗口自动取消'
+  if (hoveredTarget.value === 'note') return '松开创建笔记'
+  if (hoveredTarget.value === 'todo') return '松开创建待办'
+  if (hoveredTarget.value === 'reminder') return `松开设置 ${oneHourDisplay.value} 提醒`
+  return '拖到上方目标保存'
 })
 
 function onDragOverTarget(e: DragEvent, target: DropTarget) {
@@ -59,7 +59,7 @@ function onDropTarget(e: DragEvent, target: DropTarget) {
   appStore.dropOverlayOpen = false
 
   if (!text) {
-    appStore.showToast('暂不支持此内容，仅支持拖入纯文本', { variant: 'warning' })
+    appStore.showToast('暂不支持此内容', { variant: 'warning' })
     return
   }
 

@@ -25,11 +25,12 @@ export const useAppStore = defineStore('app', () => {
   const currentPage = ref<PageId>('U01')
   const previousTab = ref<NavTab>('home')
 
-  // Entity selection for detail/editor views
+  // Entity selection for master-detail views
   const activeNoteId = ref<string | null>(null)
   const activeTaskGroupId = ref<string | null>(null)
   const activeTaskId = ref<string | null>(null)
   const activeReminderId = ref<string | null>(null)
+  const creatingReminder = ref(false)
   const activeReminderDraftText = ref<string>('')
   const activeReminderTarget = ref<{
     targetType: 'standalone' | 'note' | 'task' | 'calendar'
@@ -39,6 +40,7 @@ export const useAppStore = defineStore('app', () => {
   const activeCalendarDate = ref<string>(todayLocalDate())
   const activeCalendarEntryId = ref<string | null>(null)
   const activeClipboardId = ref<string | null>(null)
+  const secondarySidebarCollapsed = ref(false)
   const activeSettingsSection = ref<
     'general' | 'shortcuts' | 'appearance' | 'reminders' | 'clipboard' | 'ai' | 'data' | 'about'
   >('general')
@@ -78,6 +80,7 @@ export const useAppStore = defineStore('app', () => {
       previousTab.value = activeTab.value
     }
     activeTab.value = tab
+    secondarySidebarCollapsed.value = false
     switch (tab) {
       case 'home':
         currentPage.value = 'U01'
@@ -95,6 +98,7 @@ export const useAppStore = defineStore('app', () => {
       case 'reminders':
         currentPage.value = 'U07'
         activeReminderId.value = null
+        creatingReminder.value = false
         break
       case 'calendar':
         currentPage.value = 'U10'
@@ -114,7 +118,7 @@ export const useAppStore = defineStore('app', () => {
   function openNoteEditor(noteId: string) {
     activeTab.value = 'notes'
     activeNoteId.value = noteId
-    currentPage.value = 'U03'
+    currentPage.value = 'U02'
     void syncWindowMode()
   }
 
@@ -122,7 +126,7 @@ export const useAppStore = defineStore('app', () => {
     activeTab.value = 'todos'
     activeTaskGroupId.value = groupId
     activeTaskId.value = null
-    currentPage.value = 'U05'
+    currentPage.value = 'U04'
     void syncWindowMode()
   }
 
@@ -130,7 +134,7 @@ export const useAppStore = defineStore('app', () => {
     activeTab.value = 'todos'
     activeTaskId.value = taskId
     activeTaskGroupId.value = groupId
-    currentPage.value = 'U05'
+    currentPage.value = 'U04'
     void syncWindowMode()
   }
 
@@ -159,12 +163,13 @@ export const useAppStore = defineStore('app', () => {
   }) {
     activeTab.value = 'reminders'
     activeReminderId.value = opts?.reminderId ?? null
+    creatingReminder.value = !opts?.reminderId
     activeReminderDraftText.value = opts?.content ?? ''
     activeReminderTarget.value = {
       targetType: opts?.targetType ?? 'standalone',
       targetId: opts?.targetId ?? null,
     }
-    currentPage.value = 'U08'
+    currentPage.value = 'U07'
     void syncWindowMode()
   }
 
@@ -172,7 +177,7 @@ export const useAppStore = defineStore('app', () => {
     activeTab.value = 'calendar'
     if (localDate) activeCalendarDate.value = localDate
     activeCalendarEntryId.value = entryId
-    currentPage.value = 'U11'
+    currentPage.value = 'U10'
     void syncWindowMode()
   }
 
@@ -185,7 +190,7 @@ export const useAppStore = defineStore('app', () => {
   function openClipboardDetail(itemId: string) {
     activeTab.value = 'clipboard'
     activeClipboardId.value = itemId
-    currentPage.value = 'U14'
+    currentPage.value = 'U13'
     void syncWindowMode()
   }
 
@@ -310,11 +315,13 @@ export const useAppStore = defineStore('app', () => {
     activeTaskGroupId,
     activeTaskId,
     activeReminderId,
+    creatingReminder,
     activeReminderDraftText,
     activeReminderTarget,
     activeCalendarDate,
     activeCalendarEntryId,
     activeClipboardId,
+    secondarySidebarCollapsed,
     activeSettingsSection,
     batchTodoDraft,
     searchOpen,

@@ -298,7 +298,7 @@ defineExpose({ focusEditor })
       v-if="showTitleInput"
       type="text"
       :value="title"
-      placeholder="标题（可选，未填自动取首行）"
+      placeholder="输入标题"
       class="w-full px-2.5 pt-2 pb-1 text-[14px] leading-[20px] font-semibold bg-transparent text-foreground placeholder:text-muted-foreground/70 outline-none border-none"
       @input="emit('update:title', ($event.target as HTMLInputElement).value)"
     />
@@ -355,14 +355,14 @@ defineExpose({ focusEditor })
     <!-- Compact Status Footer -->
     <div class="h-6 shrink-0 flex items-center justify-between px-2.5 border-t border-border bg-card text-[11px] leading-[16px] text-muted-foreground">
       <div class="flex items-center gap-2 min-w-0">
-        <span class="tabular-nums">Markdown · {{ charCount }} 字</span>
+        <span class="tabular-nums">{{ charCount }} 字</span>
         <button
           v-if="mode === 'visual'"
           type="button"
           class="text-primary hover:underline cursor-pointer"
           @click="visualEditing = !visualEditing"
         >
-          {{ visualEditing ? '渲染预览' : '继续编辑' }}
+          {{ visualEditing ? '预览' : '编辑' }}
         </button>
         <span v-if="saveStatus === 'saving'" class="text-muted-foreground">保存中…</span>
         <span v-else-if="saveStatus === 'saved'" class="text-success">已保存</span>
@@ -372,9 +372,7 @@ defineExpose({ focusEditor })
         </span>
       </div>
       <div class="flex items-center gap-2 shrink-0">
-        <slot name="footer-right">
-          <span>Ctrl+Enter 保存</span>
-        </slot>
+        <slot name="footer-right" />
       </div>
     </div>
   </div>

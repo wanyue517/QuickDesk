@@ -113,9 +113,9 @@ function handleSubmitClick() {
 <template>
   <div class="flex-1 min-h-0 flex flex-col">
     <PageHeader
-      :title="`识别待办 · ${checkedCount} 条`"
+      :title="`待办确认 · ${checkedCount} 项`"
       show-back
-      back-label="取消并返回"
+      back-label="返回"
       @back="appStore.closeBatchTodoPreview()"
     >
       <template #actions>

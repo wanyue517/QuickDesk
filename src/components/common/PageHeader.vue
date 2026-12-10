@@ -23,7 +23,8 @@ const emit = defineEmits<{
 
 <template>
   <div class="h-7 shrink-0 flex items-center justify-between gap-2 mb-1.5">
-    <div class="flex items-center gap-1 min-w-0">
+    <div class="flex items-center gap-1.5 min-w-0">
+      <slot name="leading" />
       <QdButton
         v-if="showBack"
         variant="ghost"

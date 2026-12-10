@@ -1,15 +1,33 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ArrowUp, ArrowDown, Bell, Plus, Trash2 } from 'lucide-vue-next'
+import { ArrowUp, ArrowDown, Bell, Plus, Trash2, PanelLeftClose, PanelLeftOpen } from 'lucide-vue-next'
 import PageHeader from '@/components/common/PageHeader.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import EmptyErrorState from '@/components/common/EmptyErrorState.vue'
 import QdButton from '@/components/ui/QdButton.vue'
 import QdInput from '@/components/ui/QdInput.vue'
 import QdCheckbox from '@/components/ui/QdCheckbox.vue'
+import QdTooltip from '@/components/ui/QdTooltip.vue'
+import QdDatePicker from '@/components/ui/QdDatePicker.vue'
+import QdSelect from '@/components/ui/QdSelect.vue'
 import { useAppStore } from '@/stores/useAppStore'
 import { useDataStore } from '@/stores/useDataStore'
 import { useImeGuard } from '@/utils/ime'
+
+const props = withDefaults(
+  defineProps<{
+    embedded?: boolean
+    sidebarCollapsed?: boolean
+  }>(),
+  {
+    embedded: false,
+    sidebarCollapsed: false,
+  }
+)
+
+const emit = defineEmits<{
+  toggleSidebar: []
+}>()
 
 const appStore = useAppStore()
 const dataStore = useDataStore()
@@ -22,16 +40,20 @@ const activeTask = computed(() =>
 )
 
 const activeGroup = computed(() =>
-  appStore.activeTaskGroupId
+  appStore.activeTaskGroupId && !appStore.activeTaskId
     ? dataStore.taskGroups.find((g) => g.id === appStore.activeTaskGroupId && !g.deletedAt) || null
     : null
 )
 
-// Single Task edit fields
 const taskTitle = ref('')
 const taskDesc = ref('')
-const taskDueDate = ref('')
-const taskGroupId = ref<string>('')
+const taskDueDate = ref<string | null>(null)
+const taskGroupId = ref<string>('__none__')
+
+const groupSelectOptions = computed(() => [
+  { value: '__none__', label: '未分组' },
+  ...dataStore.activeTaskGroups.map((g) => ({ value: g.id, label: g.title })),
+])
 
 watch(
   activeTask,
@@ -39,8 +61,8 @@ watch(
     if (!t) return
     taskTitle.value = t.title
     taskDesc.value = t.description
-    taskDueDate.value = t.dueDate || ''
-    taskGroupId.value = t.groupId || ''
+    taskDueDate.value = t.dueDate
+    taskGroupId.value = t.groupId || '__none__'
   },
   { immediate: true }
 )
@@ -50,12 +72,11 @@ function saveTaskEdits() {
   dataStore.updateTask(activeTask.value.id, {
     title: taskTitle.value.trim(),
     description: taskDesc.value,
-    dueDate: taskDueDate.value || null,
-    groupId: taskGroupId.value || null,
+    dueDate: taskDueDate.value,
+    groupId: taskGroupId.value === '__none__' ? null : taskGroupId.value,
   })
 }
 
-// Group edit fields
 const groupTitle = ref('')
 const quickGroupTask = ref('')
 const deleteGroupConfirmOpen = ref(false)
@@ -112,24 +133,23 @@ function moveTaskOrder(idx: number, delta: -1 | 1) {
 
 function confirmDeleteGroup() {
   if (!activeGroup.value) return
-  const { cancelledReminders } = dataStore.deleteTaskGroup(
-    activeGroup.value.id,
-    deleteTasksWithGroup.value
-  )
-  appStore.showToast(
-    deleteTasksWithGroup.value
-      ? `已删除分组及组内任务${cancelledReminders.length ? `（取消 ${cancelledReminders.length} 条提醒）` : ''}`
-      : '已删除分组，任务已移至未分组'
-  )
-  appStore.navigateTab('todos')
+  dataStore.deleteTaskGroup(activeGroup.value.id, deleteTasksWithGroup.value)
+  appStore.showToast('已删除分组')
+  appStore.activeTaskGroupId = null
 }
 
 function deleteCurrentTask() {
   if (!activeTask.value) return
   const id = activeTask.value.id
   dataStore.softDeleteTask(id, true)
-  appStore.registerUndo('删除待办', () => dataStore.restoreTask(id), '已移至回收站')
-  appStore.navigateTab('todos')
+  appStore.registerUndo('已删除待办', () => dataStore.restoreTask(id), '已移至回收站')
+  appStore.activeTaskId = null
+}
+
+function closeDetail() {
+  saveTaskEdits()
+  appStore.activeTaskId = null
+  appStore.activeTaskGroupId = null
 }
 </script>
 
@@ -140,15 +160,28 @@ function deleteCurrentTask() {
       <PageHeader
         title="待办详情"
         show-back
-        back-label="返回待办列表"
-        @back="saveTaskEdits(); appStore.navigateTab('todos')"
+        back-label="返回列表"
+        @back="closeDetail"
       >
+        <template v-if="props.embedded" #leading>
+          <QdTooltip :content="props.sidebarCollapsed ? '展开列表' : '收起列表'">
+            <QdButton
+              variant="ghost"
+              size="icon"
+              class="h-7 w-7 text-muted-foreground"
+              @click="emit('toggleSidebar')"
+            >
+              <PanelLeftOpen v-if="props.sidebarCollapsed" class="w-4 h-4" :stroke-width="1.75" />
+              <PanelLeftClose v-else class="w-4 h-4" :stroke-width="1.75" />
+            </QdButton>
+          </QdTooltip>
+        </template>
         <template #actions>
           <QdButton
             variant="ghost"
             size="icon"
-            title="设置提醒"
-            aria-label="设置提醒"
+            title="添加提醒"
+            aria-label="添加提醒"
             @click="
               appStore.openReminderForm({
                 content: taskTitle || activeTask.title,
@@ -162,8 +195,8 @@ function deleteCurrentTask() {
           <QdButton
             variant="ghost"
             size="icon"
-            title="删除待办"
-            aria-label="删除待办"
+            title="删除"
+            aria-label="删除"
             @click="deleteCurrentTask"
           >
             <Trash2 class="w-4 h-4 text-destructive" :stroke-width="1.75" />
@@ -171,54 +204,52 @@ function deleteCurrentTask() {
         </template>
       </PageHeader>
 
-      <div class="flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-0.5">
+      <div class="flex-1 min-h-0 overflow-y-auto space-y-3 pr-0.5">
         <div class="flex items-center gap-2">
           <QdCheckbox
             :model-value="activeTask.status === 'completed'"
-            aria-label="切换完成状态"
+            aria-label="完成"
             @update:model-value="dataStore.toggleTaskStatus(activeTask.id)"
           />
           <QdInput
             v-model="taskTitle"
-            placeholder="任务标题"
-            aria-label="任务标题"
+            placeholder="待办内容"
+            aria-label="待办内容"
             @blur="saveTaskEdits"
           />
         </div>
 
         <div>
-          <label class="block text-[11px] text-muted-foreground mb-1">补充说明（可选）</label>
+          <label class="block text-[11px] text-muted-foreground mb-1">备注</label>
           <textarea
             v-model="taskDesc"
-            rows="3"
-            placeholder="添加背景、备注或子步骤…"
-            class="w-full p-2 text-[13px] leading-[19px] bg-card border border-input focus:border-ring rounded-[var(--radius)] text-foreground placeholder:text-muted-foreground outline-none resize-none"
+            rows="4"
+            placeholder="添加备注…"
+            class="w-full p-2.5 text-[13px] leading-[20px] bg-card border border-input/90 focus:border-ring rounded-[var(--radius)] text-foreground placeholder:text-muted-foreground outline-none resize-none shadow-2xs"
             @blur="saveTaskEdits"
           />
         </div>
 
-        <div class="grid grid-cols-2 gap-2">
+        <div class="grid grid-cols-2 gap-2.5">
           <div>
-            <label class="block text-[11px] text-muted-foreground mb-1">截止日期（不自动通知）</label>
-            <input
+            <label class="block text-[11px] text-muted-foreground mb-1">截止日期</label>
+            <QdDatePicker
               v-model="taskDueDate"
-              type="date"
-              class="w-full h-8 px-2 text-[12px] bg-card border border-input rounded-[var(--radius)] text-foreground tabular-nums"
-              @change="saveTaskEdits"
+              placeholder="设置日期"
+              clearable
+              class="w-full"
+              @update:model-value="saveTaskEdits"
             />
           </div>
           <div>
             <label class="block text-[11px] text-muted-foreground mb-1">所属分组</label>
-            <select
+            <QdSelect
               v-model="taskGroupId"
-              class="w-full h-8 px-2 text-[12px] bg-card border border-input rounded-[var(--radius)] text-foreground"
-              @change="saveTaskEdits"
-            >
-              <option value="">未分组</option>
-              <option v-for="g in dataStore.activeTaskGroups" :key="g.id" :value="g.id">
-                {{ g.title }}
-              </option>
-            </select>
+              :options="groupSelectOptions"
+              aria-label="所属分组"
+              class="w-full"
+              @update:model-value="saveTaskEdits"
+            />
           </div>
         </div>
       </div>
@@ -230,9 +261,22 @@ function deleteCurrentTask() {
         :title="activeGroup.title"
         :subtitle="groupProgressText"
         show-back
-        back-label="返回待办列表"
-        @back="appStore.navigateTab('todos')"
+        back-label="返回列表"
+        @back="closeDetail"
       >
+        <template v-if="props.embedded" #leading>
+          <QdTooltip :content="props.sidebarCollapsed ? '展开列表' : '收起列表'">
+            <QdButton
+              variant="ghost"
+              size="icon"
+              class="h-7 w-7 text-muted-foreground"
+              @click="emit('toggleSidebar')"
+            >
+              <PanelLeftOpen v-if="props.sidebarCollapsed" class="w-4 h-4" :stroke-width="1.75" />
+              <PanelLeftClose v-else class="w-4 h-4" :stroke-width="1.75" />
+            </QdButton>
+          </QdTooltip>
+        </template>
         <template #actions>
           <QdButton
             variant="ghost"
@@ -246,24 +290,24 @@ function deleteCurrentTask() {
         </template>
       </PageHeader>
 
-      <div class="shrink-0 mb-2 space-y-1.5">
+      <div class="shrink-0 mb-2 space-y-2">
         <QdInput
           v-model="groupTitle"
           placeholder="分组名称"
           aria-label="分组名称"
           @blur="dataStore.updateTaskGroup(activeGroup.id, { title: groupTitle })"
         />
-        <div class="flex items-center gap-1 bg-card border border-input focus-within:border-ring rounded-[var(--radius)] px-2 h-8">
+        <div class="flex items-center gap-1 bg-card border border-input/90 focus-within:border-ring rounded-[var(--radius)] px-2.5 h-8 shadow-2xs">
           <input
             v-model="quickGroupTask"
             type="text"
-            placeholder="在此分组内新增待办，Enter 确认…"
+            placeholder="添加分组待办…"
             class="flex-1 bg-transparent text-[13px] text-foreground placeholder:text-muted-foreground outline-none"
             @compositionstart="onCompositionStart"
             @compositionend="onCompositionEnd"
             @keydown="onGroupAddKeydown"
           />
-          <QdButton variant="ghost" size="icon" class="h-6 w-6" aria-label="新增" @click="addTaskToGroup">
+          <QdButton variant="ghost" size="icon" class="h-6 w-6" aria-label="添加" @click="addTaskToGroup">
             <Plus class="w-3.5 h-3.5 text-primary" />
           </QdButton>
         </div>
@@ -272,7 +316,7 @@ function deleteCurrentTask() {
       <div class="flex-1 min-h-0 overflow-y-auto divide-y divide-border/50">
         <EmptyErrorState
           v-if="groupTasks.length === 0"
-          message="此分组还没有任务，在上方输入即可添加"
+          message="暂无待办"
         />
         <div
           v-for="(task, idx) in groupTasks"
@@ -281,7 +325,7 @@ function deleteCurrentTask() {
         >
           <QdCheckbox
             :model-value="task.status === 'completed'"
-            :aria-label="`标记 ${task.title}`"
+            :aria-label="`完成 ${task.title}`"
             @update:model-value="dataStore.toggleTaskStatus(task.id)"
           />
           <button
@@ -306,14 +350,14 @@ function deleteCurrentTask() {
       <ConfirmDialog
         v-model:open="deleteGroupConfirmOpen"
         :title="`删除分组「${activeGroup.title}」`"
-        description="请选择如何处理组内的待办事项："
-        confirm-label="删除分组"
+        description="选择如何处理组内待办事项："
+        confirm-label="删除"
         destructive
         @confirm="confirmDeleteGroup"
       >
         <label class="flex items-center gap-2 text-[12px] text-foreground cursor-pointer">
           <input v-model="deleteTasksWithGroup" type="checkbox" class="accent-[var(--primary)]" />
-          <span>同时删除组内 {{ groupTasks.length }} 条待办及关联提醒（不勾选则保留至未分组）</span>
+          <span>同时删除组内 {{ groupTasks.length }} 条待办</span>
         </label>
       </ConfirmDialog>
     </template>
@@ -321,9 +365,9 @@ function deleteCurrentTask() {
     <EmptyErrorState
       v-else
       variant="error"
-      message="未找到对应的待办或分组"
-      action-label="返回待办列表"
-      @action="appStore.navigateTab('todos')"
+      message="未找到该内容"
+      action-label="返回列表"
+      @action="closeDetail"
     />
   </div>
 </template>

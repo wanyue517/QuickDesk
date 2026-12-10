@@ -152,8 +152,8 @@ export interface AppSettings {
   closeToTrayNotified: boolean
   firstRunCompleted: boolean
 
-  // Appearance (strictly D Editorial Paper light / dark / system)
-  theme: 'light' | 'dark' | 'system'
+  // Appearance (Preset themes)
+  theme: 'light' | 'dark' | 'snow' | 'warm' | 'midnight' | 'system'
   density: 'standard' | 'compact'
 
   // Reminders

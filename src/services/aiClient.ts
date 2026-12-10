@@ -157,7 +157,7 @@ export async function testAiConnection(
       return {
         ok: true,
         status: 'ok',
-        message: `连接成功（${latencyMs} ms）。提示：连接成功不代表所有模型均支持结构化输出。`,
+        message: `连接成功（${latencyMs} ms）`,
         latencyMs,
       }
     } catch (err) {
@@ -202,7 +202,7 @@ export async function testAiConnection(
     return {
       ok: true,
       status: 'ok',
-      message: `连接成功（${latencyMs} ms）。提示：连接成功不代表所有模型均支持结构化输出。`,
+      message: `连接成功（${latencyMs} ms）`,
       latencyMs,
     }
   } catch (err) {

@@ -210,6 +210,84 @@
   font-size: 12px;
 }
 
+/* Additional curated preset themes (using same semantic token contract) */
+html[data-theme='snow'] {
+  color-scheme: light;
+  --background: #f6f7f9;
+  --foreground: #1e293b;
+  --card: #ffffff;
+  --card-foreground: #1e293b;
+  --popover: #ffffff;
+  --popover-foreground: #1e293b;
+  --primary: #2563eb;
+  --primary-foreground: #ffffff;
+  --secondary: #eef1f5;
+  --secondary-foreground: #1e293b;
+  --muted: #eef1f5;
+  --muted-foreground: #64748b;
+  --accent: #e0ebff;
+  --accent-foreground: #1d4ed8;
+  --border: #e2e8f0;
+  --input: #cbd5e1;
+  --ring: #2563eb;
+  --app-rail: #eef1f5;
+  --app-editor: #ffffff;
+  --app-code: #f1f5f9;
+}
+
+html[data-theme='warm'] {
+  color-scheme: light;
+  --background: #f9f3e8;
+  --foreground: #3b2f26;
+  --card: #fffcf7;
+  --card-foreground: #3b2f26;
+  --popover: #fffdf9;
+  --popover-foreground: #3b2f26;
+  --primary: #b45309;
+  --primary-foreground: #ffffff;
+  --secondary: #f2e8d9;
+  --secondary-foreground: #3b2f26;
+  --muted: #f2e8d9;
+  --muted-foreground: #786557;
+  --accent: #fbead3;
+  --accent-foreground: #92400e;
+  --border: #e6dac8;
+  --input: #c9b9a3;
+  --ring: #b45309;
+  --app-rail: #f0e6d5;
+  --app-editor: #fffcf7;
+  --app-code: #f4ece0;
+}
+
+html[data-theme='midnight'] {
+  color-scheme: dark;
+  --background: #171a21;
+  --foreground: #e2e8f0;
+  --card: #1e222b;
+  --card-foreground: #e2e8f0;
+  --popover: #252a35;
+  --popover-foreground: #e2e8f0;
+  --primary: #7aa2f7;
+  --primary-foreground: #111622;
+  --secondary: #282e3b;
+  --secondary-foreground: #e2e8f0;
+  --muted: #262c38;
+  --muted-foreground: #94a3b8;
+  --accent: #2b3852;
+  --accent-foreground: #b4cbff;
+  --border: #2e3545;
+  --input: #475569;
+  --ring: #7aa2f7;
+  --destructive: #f87171;
+  --destructive-foreground: #2d1215;
+  --success: #4ade80;
+  --warning: #fbbf24;
+  --info: #60a5fa;
+  --app-rail: #13161c;
+  --app-editor: #1e222b;
+  --app-code: #252a35;
+}
+
 /* Reduced motion support */
 @media (prefers-reduced-motion: reduce) {
   *,

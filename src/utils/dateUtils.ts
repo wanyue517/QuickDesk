@@ -193,6 +193,35 @@ export function getWorkweekRange(offsetWeeks = 0, now = new Date()): { startDate
   }
 }
 
+export function getFullWeekDates(offsetWeeks = 0, now = new Date()): string[] {
+  const base = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const day = base.getDay()
+  const diffToMonday = day === 0 ? -6 : 1 - day
+  const monday = new Date(base)
+  monday.setDate(base.getDate() + diffToMonday + offsetWeeks * 7)
+  const dates: string[] = []
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(monday)
+    d.setDate(monday.getDate() + i)
+    dates.push(formatLocalDate(d))
+  }
+  return dates
+}
+
+export function getMonthDates(offsetMonths = 0, now = new Date()): string[] {
+  const year = now.getFullYear()
+  const month = now.getMonth() + offsetMonths
+  const first = new Date(year, month, 1)
+  const targetMonth = first.getMonth()
+  const dates: string[] = []
+  const cursor = new Date(first)
+  while (cursor.getMonth() === targetMonth) {
+    dates.push(formatLocalDate(cursor))
+    cursor.setDate(cursor.getDate() + 1)
+  }
+  return dates
+}
+
 export const CALENDAR_BATCH_MAX_ENTRIES = 366
 
 export function enumerateBatchDates(

@@ -5,7 +5,6 @@ import { Loader2 } from 'lucide-vue-next'
 
 import AppTitleBar from '@/components/common/AppTitleBar.vue'
 import NavRail from '@/components/common/NavRail.vue'
-import SecondarySidebar from '@/components/common/SecondarySidebar.vue'
 import ToastHost from '@/components/common/ToastHost.vue'
 import DropOverlay from '@/components/common/DropOverlay.vue'
 import GlobalSearchOverlay from '@/components/common/GlobalSearchOverlay.vue'
@@ -15,17 +14,12 @@ import EmptyErrorState from '@/components/common/EmptyErrorState.vue'
 
 import HomeView from '@/views/HomeView.vue'
 import NotesListView from '@/views/NotesListView.vue'
-import NoteEditorView from '@/views/NoteEditorView.vue'
 import TodoListView from '@/views/TodoListView.vue'
-import TodoDetailView from '@/views/TodoDetailView.vue'
 import BatchTodoPreview from '@/views/BatchTodoPreview.vue'
 import RemindersListView from '@/views/RemindersListView.vue'
-import ReminderFormView from '@/views/ReminderFormView.vue'
 import CalendarView from '@/views/CalendarView.vue'
-import CalendarEntryEditorView from '@/views/CalendarEntryEditorView.vue'
 import CalendarBatchView from '@/views/CalendarBatchView.vue'
 import ClipboardView from '@/views/ClipboardView.vue'
-import ClipboardDetailView from '@/views/ClipboardDetailView.vue'
 import SettingsView from '@/views/SettingsView.vue'
 import ArchiveTrashView from '@/views/ArchiveTrashView.vue'
 
@@ -39,7 +33,6 @@ const appStore = useAppStore()
 const dataStore = useDataStore()
 
 const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 800)
-const secondarySidebarOpen = ref(true)
 let dragLeaveTimer: ReturnType<typeof setTimeout> | null = null
 let reminderInterval: ReturnType<typeof setInterval> | null = null
 const unlistenFns: Array<() => void> = []
@@ -105,7 +98,6 @@ function onGlobalKeydown(e: KeyboardEvent) {
       appStore.closeAiPanel()
       return
     }
-    // Only hide window if no dialog is open
     if (!document.querySelector('[role="dialog"]')) {
       void nativeBridge.hideWindow()
     }
@@ -146,7 +138,6 @@ function onWindowDragOver(e: DragEvent) {
 }
 
 function onWindowDragLeave(e: DragEvent) {
-  // Only close when cursor actually leaves the window bounds
   if (
     e.relatedTarget !== null &&
     e.clientX > 0 &&
@@ -190,7 +181,7 @@ async function setupTauriListeners() {
         } else if (dest === 'new_reminder') {
           appStore.openReminderForm()
         } else if (dest === 'ai') {
-          appStore.openAiPanel({ mode: 'global', label: '无上下文', text: '' })
+          appStore.openAiPanel({ mode: 'global', label: '', text: '' })
         } else if (dest === 'settings') {
           appStore.openSettings()
         } else if (dest === 'clipboard') {
@@ -207,7 +198,7 @@ async function setupTauriListeners() {
       await listen<{ text: string; sourceHint?: string }>('quickdesk://clipboard-changed', (event) => {
         const res = dataStore.captureClipboardText(event.payload.text, event.payload.sourceHint ?? null)
         if (res.status === 'skipped_oversize') {
-          appStore.showToast('剪贴板文本超过 256KiB 上限，已跳过记录', { variant: 'info', duration: 2500 })
+          appStore.showToast('内容过大，未记录', { variant: 'info', duration: 2000 })
         }
       })
     )
@@ -218,7 +209,7 @@ async function setupTauriListeners() {
       })
     )
   } catch {
-    // ignore if listener setup unavailable
+    // ignore
   }
 }
 
@@ -234,7 +225,6 @@ onMounted(async () => {
   await dataStore.initialize()
   await setupTauriListeners()
 
-  // Silent auto-check for updates on startup (non-blocking)
   void checkForAppUpdate(true).then((update) => {
     if (update) {
       appStore.showToast(`发现新版本 v${update.version}`, {
@@ -248,7 +238,6 @@ onMounted(async () => {
     }
   })
 
-  // Periodic reminder scheduler & sleep catch-up
   reminderInterval = setInterval(() => {
     dataStore.checkOverdueReminders()
   }, 15_000)
@@ -273,56 +262,41 @@ onBeforeUnmount(() => {
     <div
       class="w-full h-full flex flex-col bg-background text-foreground overflow-hidden rounded-[var(--app-window-radius)] border border-border"
     >
-      <!-- Top TitleBar (36px) -->
-      <AppTitleBar
-        :secondary-sidebar-open="secondarySidebarOpen"
-        @toggle-secondary-sidebar="secondarySidebarOpen = !secondarySidebarOpen"
-      />
+      <AppTitleBar />
 
-      <!-- Body: Layer 1 NavRail (48px) + Layer 2 Notes Quick Switcher (208px) + Main Workspace + Optional AI Sidebar -->
       <div class="flex-1 min-h-0 flex relative overflow-hidden">
         <NavRail />
-        <SecondarySidebar v-if="secondarySidebarOpen && appStore.currentPage !== 'U19'" />
 
-        <!-- Single-focus Main Workspace -->
         <main class="flex-1 min-w-0 min-h-0 flex flex-col relative p-[var(--app-content-padding)] overflow-hidden">
-          <!-- Loading / Fatal Init Error State (U22) -->
           <div v-if="dataStore.loading && !dataStore.initialized" class="flex-1 flex items-center justify-center gap-2 text-[12px] text-muted-foreground">
             <Loader2 class="w-4 h-4 animate-spin text-primary" />
-            <span>正在加载本地数据…</span>
+            <span>加载中…</span>
           </div>
 
           <EmptyErrorState
             v-else-if="dataStore.initError"
             variant="error"
-            :message="`本地数据加载失败：${dataStore.initError}`"
-            action-label="重试加载"
+            message="数据加载失败"
+            action-label="重试"
             @action="dataStore.initialize()"
           />
 
           <template v-else>
             <HomeView v-if="appStore.currentPage === 'U01'" />
-            <NotesListView v-else-if="appStore.currentPage === 'U02'" />
-            <NoteEditorView v-else-if="appStore.currentPage === 'U03'" />
-            <TodoListView v-else-if="appStore.currentPage === 'U04'" />
-            <TodoDetailView v-else-if="appStore.currentPage === 'U05'" />
+            <NotesListView v-else-if="appStore.currentPage === 'U02' || appStore.currentPage === 'U03'" />
+            <TodoListView v-else-if="appStore.currentPage === 'U04' || appStore.currentPage === 'U05'" />
             <BatchTodoPreview v-else-if="appStore.currentPage === 'U06'" />
-            <RemindersListView v-else-if="appStore.currentPage === 'U07'" />
-            <ReminderFormView v-else-if="appStore.currentPage === 'U08'" />
-            <CalendarView v-else-if="appStore.currentPage === 'U10'" />
-            <CalendarEntryEditorView v-else-if="appStore.currentPage === 'U11'" />
+            <RemindersListView v-else-if="appStore.currentPage === 'U07' || appStore.currentPage === 'U08'" />
+            <CalendarView v-else-if="appStore.currentPage === 'U10' || appStore.currentPage === 'U11'" />
             <CalendarBatchView v-else-if="appStore.currentPage === 'U12'" />
-            <ClipboardView v-else-if="appStore.currentPage === 'U13'" />
-            <ClipboardDetailView v-else-if="appStore.currentPage === 'U14'" />
+            <ClipboardView v-else-if="appStore.currentPage === 'U13' || appStore.currentPage === 'U14'" />
             <SettingsView v-else-if="appStore.currentPage === 'U19'" />
             <ArchiveTrashView v-else-if="appStore.currentPage === 'U21'" />
           </template>
 
-          <!-- U15 Cross-App Drag-and-Drop Overlay -->
           <DropOverlay v-if="appStore.dropOverlayOpen" />
         </main>
 
-        <!-- U17/U18 AI Sidebar: side-by-side when >= 960px, overlay when narrow (UI10) -->
         <template v-if="appStore.aiPanelOpen">
           <AiPanel v-if="viewportWidth >= 960" />
           <div
@@ -334,13 +308,8 @@ onBeforeUnmount(() => {
         </template>
       </div>
 
-      <!-- U16 Global Search / Command Overlay -->
       <GlobalSearchOverlay />
-
-      <!-- U22 First Run Consent Overlay -->
       <FirstRunOverlay />
-
-      <!-- Bottom Non-blocking Toast / Undo Host -->
       <ToastHost />
     </div>
   </TooltipProvider>

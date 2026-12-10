@@ -25,22 +25,22 @@ interface NavItem {
 }
 
 const navItems: NavItem[] = [
-  { id: 'home', label: '首页 / 快速记录', shortcut: 'Ctrl+1', icon: Home },
+  { id: 'home', label: '首页', shortcut: 'Ctrl+1', icon: Home },
   { id: 'notes', label: '笔记', shortcut: 'Ctrl+2', icon: FileText },
   { id: 'todos', label: '待办', shortcut: 'Ctrl+3', icon: ListTodo },
   { id: 'reminders', label: '提醒', shortcut: 'Ctrl+4', icon: Bell },
   { id: 'calendar', label: '日历记事', shortcut: 'Ctrl+5', icon: CalendarDays },
-  { id: 'clipboard', label: '剪贴板历史', shortcut: 'Ctrl+6', icon: Clipboard },
+  { id: 'clipboard', label: '剪贴板', shortcut: 'Ctrl+6', icon: Clipboard },
 ]
 </script>
 
 <template>
   <nav
     aria-label="主导航"
-    class="w-[var(--app-rail-width)] shrink-0 bg-app-rail border-r border-border flex flex-col items-center py-1.5 select-none"
+    class="w-[var(--app-rail-width)] shrink-0 bg-app-rail border-r border-border flex flex-col items-center py-2.5 select-none"
   >
-    <!-- 6 Primary Nav Entries: scrollable on W02 min height -->
-    <div class="flex-1 w-full flex flex-col items-center gap-0.5 overflow-y-auto overflow-x-hidden min-h-0">
+    <!-- Enlarged icons & wider vertical spacing -->
+    <div class="flex-1 w-full flex flex-col items-center gap-2 overflow-y-auto overflow-x-hidden min-h-0 px-1.5">
       <QdTooltip
         v-for="item in navItems"
         :key="item.id"
@@ -53,20 +53,19 @@ const navItems: NavItem[] = [
           :aria-current="appStore.activeTab === item.id ? 'page' : undefined"
           :class="
             cn(
-              'relative w-9 h-8 rounded-[var(--radius)] flex items-center justify-center transition-all duration-120 cursor-pointer shrink-0',
+              'relative w-10 h-10 rounded-[var(--radius)] flex items-center justify-center transition-all duration-120 cursor-pointer shrink-0',
               'focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-1',
               appStore.activeTab === item.id
-                ? 'bg-accent text-accent-foreground shadow-2xs before:content-[\'\'] before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-[2.5px] before:rounded-r-full before:bg-primary'
+                ? 'bg-accent text-accent-foreground shadow-2xs before:content-[\'\'] before:absolute before:left-0 before:top-2 before:bottom-2 before:w-[3px] before:rounded-r-full before:bg-primary'
                 : 'text-muted-foreground hover:bg-muted/90 hover:text-foreground'
             )
           "
           @click="appStore.navigateTab(item.id)"
         >
-          <component :is="item.icon" class="w-[18px] h-[18px]" :stroke-width="1.75" />
-          <!-- Subtle dot for overdue reminders (accompanied by text badge in header/list) -->
+          <component :is="item.icon" class="w-[21px] h-[21px]" :stroke-width="1.75" />
           <span
             v-if="item.id === 'reminders' && dataStore.dueReminders.length > 0"
-            class="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-warning"
+            class="absolute top-2 right-2 w-2 h-2 rounded-full bg-warning"
             aria-hidden="true"
           />
         </button>
@@ -74,7 +73,7 @@ const navItems: NavItem[] = [
     </div>
 
     <!-- Settings pinned at bottom -->
-    <div class="pt-1.5 mt-1 border-t border-border/60 w-full flex justify-center shrink-0">
+    <div class="pt-2 mt-2 border-t border-border/60 w-full flex justify-center shrink-0">
       <QdTooltip content="设置" side="right">
         <button
           type="button"
@@ -82,16 +81,16 @@ const navItems: NavItem[] = [
           :aria-current="appStore.activeTab === 'settings' ? 'page' : undefined"
           :class="
             cn(
-              'w-9 h-8 rounded-[var(--radius)] flex items-center justify-center transition-colors duration-120 cursor-pointer',
+              'w-10 h-10 rounded-[var(--radius)] flex items-center justify-center transition-colors duration-120 cursor-pointer',
               'focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-1',
               appStore.activeTab === 'settings'
-                ? 'bg-accent text-accent-foreground'
+                ? 'bg-accent text-accent-foreground shadow-2xs'
                 : 'text-muted-foreground hover:bg-muted hover:text-foreground'
             )
           "
           @click="appStore.openSettings()"
         >
-          <Settings class="w-[18px] h-[18px]" :stroke-width="1.75" />
+          <Settings class="w-[21px] h-[21px]" :stroke-width="1.75" />
         </button>
       </QdTooltip>
     </div>

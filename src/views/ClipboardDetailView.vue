@@ -1,13 +1,29 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Copy, Star, Trash2, FileText, ListTodo, WrapText } from 'lucide-vue-next'
+import { Copy, Star, Trash2, FileText, ListTodo, WrapText, PanelLeftClose, PanelLeftOpen } from 'lucide-vue-next'
 import PageHeader from '@/components/common/PageHeader.vue'
 import EmptyErrorState from '@/components/common/EmptyErrorState.vue'
 import QdButton from '@/components/ui/QdButton.vue'
+import QdTooltip from '@/components/ui/QdTooltip.vue'
 import { useAppStore } from '@/stores/useAppStore'
 import { useDataStore } from '@/stores/useDataStore'
 import { formatRelativeTime } from '@/utils/dateUtils'
 import { splitTextToTodos } from '@/utils/taskSplitter'
+
+const props = withDefaults(
+  defineProps<{
+    embedded?: boolean
+    sidebarCollapsed?: boolean
+  }>(),
+  {
+    embedded: false,
+    sidebarCollapsed: false,
+  }
+)
+
+const emit = defineEmits<{
+  toggleSidebar: []
+}>()
 
 const appStore = useAppStore()
 const dataStore = useDataStore()
@@ -21,16 +37,16 @@ const item = computed(() =>
 async function handleCopy() {
   if (!item.value) return
   const ok = await dataStore.copyClipboardItem(item.value.id)
-  appStore.showToast(ok ? '已复制到剪贴板' : '复制失败', {
+  appStore.showToast(ok ? '已复制' : '复制失败', {
     variant: ok ? 'success' : 'destructive',
-    duration: 1800,
+    duration: 1600,
   })
 }
 
 function saveAsNote() {
   if (!item.value) return
   const note = dataStore.createNote(item.value.content)
-  appStore.showToast('已另存为笔记')
+  appStore.showToast('已转为笔记')
   appStore.openNoteEditor(note.id)
 }
 
@@ -41,7 +57,7 @@ function convertToTodo() {
     appStore.openBatchTodoPreview(item.value.content, split)
   } else {
     dataStore.createTask({ title: item.value.content.slice(0, 120) })
-    appStore.showToast('已创建待办')
+    appStore.showToast('已转为待办')
     appStore.navigateTab('todos')
   }
 }
@@ -49,27 +65,40 @@ function convertToTodo() {
 function removeItem() {
   if (!item.value) return
   dataStore.deleteClipboardItem(item.value.id)
-  appStore.showToast('已删除该条剪贴板记录')
-  appStore.navigateTab('clipboard')
+  appStore.activeClipboardId = null
+  appStore.showToast('已删除')
 }
 </script>
 
 <template>
   <div class="flex-1 min-h-0 flex flex-col">
     <PageHeader
-      title="剪贴板详情"
-      :subtitle="item ? `${item.format.toUpperCase()} · ${formatRelativeTime(item.capturedAt)}` : ''"
+      title="内容详情"
+      :subtitle="item ? formatRelativeTime(item.capturedAt) : ''"
       show-back
-      back-label="返回剪贴板历史"
-      @back="appStore.navigateTab('clipboard')"
+      back-label="返回列表"
+      @back="appStore.activeClipboardId = null"
     >
+      <template v-if="props.embedded" #leading>
+        <QdTooltip :content="props.sidebarCollapsed ? '展开列表' : '收起列表'">
+          <QdButton
+            variant="ghost"
+            size="icon"
+            class="h-7 w-7 text-muted-foreground"
+            @click="emit('toggleSidebar')"
+          >
+            <PanelLeftOpen v-if="props.sidebarCollapsed" class="w-4 h-4" :stroke-width="1.75" />
+            <PanelLeftClose v-else class="w-4 h-4" :stroke-width="1.75" />
+          </QdButton>
+        </QdTooltip>
+      </template>
       <template #actions>
         <QdButton
           v-if="item"
           variant="ghost"
           size="icon"
-          title="切换自动换行"
-          aria-label="切换自动换行"
+          title="自动换行"
+          aria-label="自动换行"
           :class="wrapLines ? 'bg-accent text-accent-foreground' : ''"
           @click="wrapLines = !wrapLines"
         >
@@ -81,9 +110,9 @@ function removeItem() {
     <EmptyErrorState
       v-if="!item"
       variant="error"
-      message="未找到该剪贴板条目"
-      action-label="返回历史"
-      @action="appStore.navigateTab('clipboard')"
+      message="未找到该内容"
+      action-label="返回列表"
+      @action="appStore.activeClipboardId = null"
     />
 
     <template v-else>
@@ -101,11 +130,11 @@ function removeItem() {
         <div class="flex items-center gap-1">
           <QdButton variant="secondary" size="sm" @click="saveAsNote">
             <FileText class="w-3.5 h-3.5" />
-            <span>另存笔记</span>
+            <span>转为笔记</span>
           </QdButton>
           <QdButton variant="secondary" size="sm" @click="convertToTodo">
             <ListTodo class="w-3.5 h-3.5" />
-            <span>转待办</span>
+            <span>转为待办</span>
           </QdButton>
         </div>
         <div class="flex items-center gap-1">

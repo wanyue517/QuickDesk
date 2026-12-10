@@ -181,8 +181,15 @@ export const useDataStore = defineStore('data', () => {
     const prefersDark =
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-color-scheme: dark)').matches
-    const isDark = mode === 'dark' || (mode === 'system' && prefersDark)
-    root.classList.toggle('dark', isDark)
+
+    if (mode === 'snow' || mode === 'warm' || mode === 'midnight') {
+      root.dataset.theme = mode
+      root.classList.toggle('dark', mode === 'midnight')
+    } else {
+      delete root.dataset.theme
+      const isDark = mode === 'dark' || (mode === 'system' && prefersDark)
+      root.classList.toggle('dark', isDark)
+    }
     root.dataset.density = settings.value.density
   }
 
@@ -828,6 +835,81 @@ export const useDataStore = defineStore('data', () => {
     }
   }
 
+  function createCalendarEntriesFromDates(params: {
+    dates: string[]
+    titleTemplate: string
+    markdownTemplate: string
+    skipExistingSameTemplate: boolean
+    requestId: string
+  }): { batch: CalendarBatch; created: CalendarEntry[]; skippedDates: string[]; deduplicated: boolean } {
+    const uniqueDates = Array.from(new Set(params.dates)).sort()
+    if (uniqueDates.length === 0) {
+      throw new Error('请至少保留一个日期')
+    }
+    const existingBatch = calendarBatches.value.find((b) => b.requestId === params.requestId)
+    if (existingBatch) {
+      const existingEntries = activeCalendarEntries.value.filter((e) => e.batchId === existingBatch.id)
+      return { batch: existingBatch, created: existingEntries, skippedDates: [], deduplicated: true }
+    }
+
+    const snapshotEntries = [...calendarEntries.value]
+    const snapshotBatches = [...calendarBatches.value]
+
+    try {
+      const now = new Date().toISOString()
+      const batch: CalendarBatch = {
+        id: createUuid(),
+        startDate: uniqueDates[0],
+        endDate: uniqueDates[uniqueDates.length - 1],
+        weekdays: [1, 2, 3, 4, 5, 6, 7],
+        titleTemplate: params.titleTemplate.trim(),
+        markdownTemplate: params.markdownTemplate,
+        requestId: params.requestId,
+        createdAt: now,
+      }
+
+      const created: CalendarEntry[] = []
+      const skippedDates: string[] = []
+
+      for (const localDate of uniqueDates) {
+        if (params.skipExistingSameTemplate) {
+          const dup = activeCalendarEntries.value.some(
+            (e) =>
+              e.localDate === localDate &&
+              e.title.trim() === batch.titleTemplate &&
+              (batch.titleTemplate !== '' || e.batchId !== null)
+          )
+          if (dup) {
+            skippedDates.push(localDate)
+            continue
+          }
+        }
+        const entry: CalendarEntry = {
+          id: createUuid(),
+          localDate,
+          title: batch.titleTemplate,
+          markdown: batch.markdownTemplate,
+          batchId: batch.id,
+          filledStatus: 'empty',
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+          version: 1,
+        }
+        calendarEntries.value.push(entry)
+        created.push(entry)
+      }
+
+      calendarBatches.value.unshift(batch)
+      schedulePersist()
+      return { batch, created, skippedDates, deduplicated: false }
+    } catch (err) {
+      calendarEntries.value = snapshotEntries
+      calendarBatches.value = snapshotBatches
+      throw err
+    }
+  }
+
   function undoCalendarBatch(batchId: string) {
     calendarEntries.value = calendarEntries.value.filter((e) => e.batchId !== batchId)
     calendarBatches.value = calendarBatches.value.filter((b) => b.id !== batchId)
@@ -1163,6 +1245,7 @@ export const useDataStore = defineStore('data', () => {
     updateCalendarEntry,
     softDeleteCalendarEntry,
     createCalendarBatch,
+    createCalendarEntriesFromDates,
     undoCalendarBatch,
     captureClipboardText,
     copyClipboardItem,

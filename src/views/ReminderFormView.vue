@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { Clock } from 'lucide-vue-next'
+import { Clock, PanelLeftClose, PanelLeftOpen, Trash2 } from 'lucide-vue-next'
 import PageHeader from '@/components/common/PageHeader.vue'
 import QdButton from '@/components/ui/QdButton.vue'
+import QdTooltip from '@/components/ui/QdTooltip.vue'
+import QdDatePicker from '@/components/ui/QdDatePicker.vue'
+import QdTimePicker from '@/components/ui/QdTimePicker.vue'
 import { useAppStore } from '@/stores/useAppStore'
 import { useDataStore } from '@/stores/useDataStore'
 import { useImeGuard } from '@/utils/ime'
@@ -11,8 +14,24 @@ import {
   formatLocalDate,
   formatReminderDisplay,
   formatTimeHHmm,
+  todayLocalDate,
   type ReminderPresetKey,
 } from '@/utils/dateUtils'
+
+const props = withDefaults(
+  defineProps<{
+    embedded?: boolean
+    sidebarCollapsed?: boolean
+  }>(),
+  {
+    embedded: false,
+    sidebarCollapsed: false,
+  }
+)
+
+const emit = defineEmits<{
+  toggleSidebar: []
+}>()
 
 const appStore = useAppStore()
 const dataStore = useDataStore()
@@ -26,9 +45,8 @@ const editingReminder = computed(() =>
 
 const content = ref('')
 const selectedFireAtUtc = ref('')
-const showCustom = ref(false)
-const customDate = ref('')
-const customTime = ref('')
+const customDate = ref<string | null>(todayLocalDate())
+const customTime = ref('09:00')
 const errorMsg = ref<string | null>(null)
 const contentRef = ref<HTMLTextAreaElement | null>(null)
 
@@ -43,7 +61,6 @@ const presets = computed(() => {
 
 function syncFromState() {
   errorMsg.value = null
-  showCustom.value = false
   if (editingReminder.value) {
     content.value = editingReminder.value.content
     selectedFireAtUtc.value = editingReminder.value.fireAtUtc
@@ -62,24 +79,26 @@ function syncFromState() {
   }
 }
 
-watch(() => [appStore.activeReminderId, appStore.activeReminderDraftText], syncFromState, {
-  immediate: true,
-})
+watch(
+  () => [appStore.activeReminderId, appStore.creatingReminder, appStore.activeReminderDraftText],
+  syncFromState,
+  { immediate: true }
+)
 
 onMounted(() => {
   void nextTick(() => contentRef.value?.focus())
 })
 
 const displaySelectedTime = computed(() =>
-  selectedFireAtUtc.value ? formatReminderDisplay(selectedFireAtUtc.value) : '未选择'
+  selectedFireAtUtc.value ? formatReminderDisplay(selectedFireAtUtc.value) : '未设置'
 )
 
 function selectPreset(preset: ReturnType<typeof computeReminderPreset>) {
   errorMsg.value = null
-  showCustom.value = false
   selectedFireAtUtc.value = preset.fireAtUtc
+  customDate.value = formatLocalDate(preset.fireAt)
+  customTime.value = formatTimeHHmm(preset.fireAt)
 
-  // U08 rule: when creating new reminder & content is non-empty, clicking a preset submits immediately
   if (!editingReminder.value && content.value.trim().length > 0) {
     submitReminder()
   } else if (!content.value.trim()) {
@@ -87,25 +106,17 @@ function selectPreset(preset: ReturnType<typeof computeReminderPreset>) {
   }
 }
 
-function applyCustomTime() {
+function applyCustomDateTime() {
   errorMsg.value = null
-  if (!customDate.value || !customTime.value) {
-    errorMsg.value = '请选择完整的日期和时间'
-    return
-  }
+  if (!customDate.value || !customTime.value) return
   const [y, m, d] = customDate.value.split('-').map(Number)
   const [hh, mm] = customTime.value.split(':').map(Number)
   const dt = new Date(y, (m || 1) - 1, d || 1, hh || 0, mm || 0, 0, 0)
-  if (Number.isNaN(dt.getTime())) {
-    errorMsg.value = '时间格式无效'
-    return
-  }
-  if (dt.getTime() <= Date.now()) {
-    errorMsg.value = '不能设置过去的时间，请选择未来的时刻'
+  if (Number.isNaN(dt.getTime()) || dt.getTime() <= Date.now()) {
+    errorMsg.value = '请选择未来的提醒时间'
     return
   }
   selectedFireAtUtc.value = dt.toISOString()
-  showCustom.value = false
 }
 
 function submitReminder() {
@@ -117,7 +128,7 @@ function submitReminder() {
     return
   }
   if (!selectedFireAtUtc.value || new Date(selectedFireAtUtc.value).getTime() <= Date.now()) {
-    errorMsg.value = '不能保存过去的时间，请重新选择'
+    errorMsg.value = '请选择未来的提醒时间'
     return
   }
 
@@ -127,7 +138,7 @@ function submitReminder() {
         content: text,
         fireAtUtc: selectedFireAtUtc.value,
       })
-      appStore.showToast(`已更新提醒时间：${formatReminderDisplay(selectedFireAtUtc.value)}`)
+      appStore.showToast(`已更新：${formatReminderDisplay(selectedFireAtUtc.value)}`)
     } else {
       const created = dataStore.createReminder({
         content: text,
@@ -135,16 +146,29 @@ function submitReminder() {
         targetType: appStore.activeReminderTarget.targetType,
         targetId: appStore.activeReminderTarget.targetId,
       })
+      appStore.activeReminderId = created.id
+      appStore.creatingReminder = false
       appStore.registerUndo(
-        '创建提醒',
+        '已创建提醒',
         () => dataStore.softDeleteReminder(created.id),
         `已设置 ${formatReminderDisplay(created.fireAtUtc)} 提醒`
       )
     }
-    appStore.navigateTab('reminders')
   } catch (err) {
-    errorMsg.value = err instanceof Error ? err.message : '保存提醒失败'
+    errorMsg.value = err instanceof Error ? err.message : '保存失败'
   }
+}
+
+function closeDetail() {
+  appStore.activeReminderId = null
+  appStore.creatingReminder = false
+}
+
+function deleteCurrent() {
+  if (!editingReminder.value) return
+  dataStore.softDeleteReminder(editingReminder.value.id)
+  appStore.showToast('已删除')
+  closeDetail()
 }
 
 function onKeydown(e: KeyboardEvent) {
@@ -161,82 +185,91 @@ function onKeydown(e: KeyboardEvent) {
     <PageHeader
       :title="editingReminder ? '编辑提醒' : '新建提醒'"
       show-back
-      back-label="返回提醒列表"
-      @back="appStore.navigateTab('reminders')"
-    />
+      back-label="返回列表"
+      @back="closeDetail"
+    >
+      <template v-if="props.embedded" #leading>
+        <QdTooltip :content="props.sidebarCollapsed ? '展开列表' : '收起列表'">
+          <QdButton
+            variant="ghost"
+            size="icon"
+            class="h-7 w-7 text-muted-foreground"
+            @click="emit('toggleSidebar')"
+          >
+            <PanelLeftOpen v-if="props.sidebarCollapsed" class="w-4 h-4" :stroke-width="1.75" />
+            <PanelLeftClose v-else class="w-4 h-4" :stroke-width="1.75" />
+          </QdButton>
+        </QdTooltip>
+      </template>
+      <template #actions>
+        <QdButton
+          v-if="editingReminder"
+          variant="ghost"
+          size="icon"
+          title="删除"
+          aria-label="删除"
+          @click="deleteCurrent"
+        >
+          <Trash2 class="w-4 h-4 text-destructive" :stroke-width="1.75" />
+        </QdButton>
+      </template>
+    </PageHeader>
 
-    <div class="flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-0.5">
+    <div class="flex-1 min-h-0 overflow-y-auto space-y-3 pr-0.5">
       <textarea
         ref="contentRef"
         v-model="content"
-        rows="2"
-        placeholder="需要提醒什么？"
-        class="w-full min-h-[56px] p-2 text-[13px] leading-[19px] bg-card border border-input focus:border-ring rounded-[var(--radius)] text-foreground placeholder:text-muted-foreground outline-none resize-none"
+        rows="3"
+        placeholder="需要提醒什么…"
+        class="w-full p-2.5 text-[13px] leading-[19px] bg-card border border-input/90 focus:border-ring rounded-[var(--radius)] text-foreground placeholder:text-muted-foreground outline-none resize-none shadow-2xs"
         @compositionstart="onCompositionStart"
         @compositionend="onCompositionEnd"
         @keydown="onKeydown"
       />
 
+      <!-- Quick Presets -->
       <div>
-        <div class="text-[11px] leading-[16px] text-muted-foreground mb-1.5">什么时候提醒？</div>
-        <!-- 3x2 Preset Grid (U08) -->
-        <div class="grid grid-cols-3 gap-1.5">
+        <div class="text-[11px] text-muted-foreground mb-1.5">快捷时间</div>
+        <div class="flex flex-wrap gap-1.5">
           <QdButton
             v-for="p in presets"
             :key="p.key"
             variant="secondary"
             size="sm"
-            class="justify-center"
             :class="selectedFireAtUtc === p.fireAtUtc ? 'bg-accent text-accent-foreground border-primary/50' : ''"
             @click="selectPreset(p)"
           >
             {{ p.label }}
           </QdButton>
-          <QdButton
-            variant="secondary"
-            size="sm"
-            class="justify-center"
-            :class="showCustom ? 'bg-accent text-accent-foreground border-primary/50' : ''"
-            @click="showCustom = !showCustom"
-          >
-            自定义
-          </QdButton>
         </div>
       </div>
 
-      <!-- Custom Date + HH:mm picker -->
-      <div
-        v-if="showCustom"
-        class="p-2 bg-popover border border-border rounded-[var(--radius)] flex items-center gap-1.5 flex-wrap"
-      >
-        <input
-          v-model="customDate"
-          type="date"
-          aria-label="提醒日期"
-          class="h-7 px-1.5 text-[12px] bg-card border border-input rounded-[var(--radius)] text-foreground tabular-nums"
-        />
-        <input
-          v-model="customTime"
-          type="time"
-          aria-label="提醒时间"
-          class="h-7 px-1.5 text-[12px] bg-card border border-input rounded-[var(--radius)] text-foreground tabular-nums"
-        />
-        <QdButton variant="primary" size="sm" @click="applyCustomTime">
-          确认时间
-        </QdButton>
+      <!-- Convenient UI Date + Time Picker -->
+      <div>
+        <div class="text-[11px] text-muted-foreground mb-1.5">自定义时间</div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <QdDatePicker
+            v-model="customDate"
+            :min-date="todayLocalDate()"
+            @update:model-value="applyCustomDateTime"
+          />
+          <QdTimePicker
+            v-model="customTime"
+            @update:model-value="applyCustomDateTime"
+          />
+        </div>
       </div>
 
       <p v-if="errorMsg" class="text-[11px] text-destructive">{{ errorMsg }}</p>
     </div>
 
-    <!-- Bottom actual time preview & save -->
-    <div class="shrink-0 pt-2 mt-1 border-t border-border flex items-center justify-between gap-2">
-      <div class="inline-flex items-center gap-1 text-[12px] text-muted-foreground tabular-nums truncate">
+    <div class="shrink-0 pt-2.5 mt-2 border-t border-border flex items-center justify-between gap-2">
+      <div class="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground tabular-nums truncate">
         <Clock class="w-3.5 h-3.5 text-primary shrink-0" :stroke-width="1.75" />
-        <span>实际时间：{{ displaySelectedTime }}</span>
+        <span>{{ displaySelectedTime }}</span>
       </div>
       <QdButton variant="primary" size="sm" @click="submitReminder">
-        {{ editingReminder ? '保存修改' : '保存提醒' }}
+        {{ editingReminder ? '保存' : '创建提醒' }}
       </QdButton>
     </div>
   </div>

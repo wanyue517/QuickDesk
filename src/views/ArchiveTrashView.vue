@@ -106,7 +106,7 @@ const kindLabels = {
             class="h-6 w-6"
             title="恢复"
             aria-label="恢复"
-            @click="dataStore.restoreTrashedItem(item.kind, item.id); appStore.showToast('已恢复（过期提醒不会自动重新触发）')"
+            @click="dataStore.restoreTrashedItem(item.kind, item.id); appStore.showToast('已恢复')"
           >
             <RotateCcw class="w-3.5 h-3.5 text-primary" />
           </QdButton>

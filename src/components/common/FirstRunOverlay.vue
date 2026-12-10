@@ -32,31 +32,31 @@ async function finishFirstRun() {
       <div>
         <h2 class="text-[15px] font-semibold text-foreground">欢迎使用 QuickDesk</h2>
         <p class="mt-1 text-[12px] text-muted-foreground">
-          默认使用 <kbd class="px-1 py-0.5 rounded bg-muted font-mono text-[11px]">Alt+Space</kbd> 呼出窗口，关闭窗口将隐藏到系统托盘。AI 为可选能力，无需配置即可离线使用。
+          按 <kbd class="px-1 py-0.5 rounded bg-muted font-mono text-[11px]">Alt+Space</kbd> 可随时呼出或隐藏窗口。
         </p>
       </div>
 
       <div class="space-y-2 text-[12px]">
         <div class="flex items-center justify-between gap-2 py-1 border-t border-border/60">
           <div>
-            <div class="font-medium text-foreground">开启本地剪贴板历史</div>
-            <div class="text-[11px] text-muted-foreground">可能采集已复制文本，可随时暂停</div>
+            <div class="font-medium text-foreground">剪贴板历史</div>
+            <div class="text-[11px] text-muted-foreground">自动记录最近复制的文本</div>
           </div>
-          <QdSwitch v-model="enableClipboard" aria-label="开启剪贴板历史" />
+          <QdSwitch v-model="enableClipboard" aria-label="剪贴板历史" />
         </div>
 
         <div class="flex items-center justify-between gap-2 py-1 border-t border-border/60">
           <div>
-            <div class="font-medium text-foreground">开机自动启动</div>
-            <div class="text-[11px] text-muted-foreground">默认关闭，可随时在设置中调整</div>
+            <div class="font-medium text-foreground">开机启动</div>
+            <div class="text-[11px] text-muted-foreground">登录后自动运行</div>
           </div>
-          <QdSwitch v-model="enableStartup" aria-label="开机自动启动" />
+          <QdSwitch v-model="enableStartup" aria-label="开机启动" />
         </div>
       </div>
 
       <div class="flex justify-end pt-1">
         <QdButton variant="primary" size="sm" @click="finishFirstRun">
-          开始记录
+          开始使用
         </QdButton>
       </div>
     </div>

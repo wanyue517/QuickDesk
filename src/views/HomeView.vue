@@ -81,9 +81,9 @@ onMounted(() => {
 })
 
 const placeholderText = computed(() => {
-  if (mode.value === 'todo') return '输入一条待办，Enter 快速创建…'
-  if (mode.value === 'reminder') return '需要提醒什么？Ctrl+Enter 保存…'
-  return '记点什么…（Ctrl+Enter 保存为笔记）'
+  if (mode.value === 'todo') return '输入待办内容…'
+  if (mode.value === 'reminder') return '输入提醒内容…'
+  return '记点什么…'
 })
 
 async function handleSave() {

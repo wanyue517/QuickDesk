@@ -18,11 +18,7 @@ import {
   MoreHorizontal,
   Code2,
   FileText,
-  Copy,
-  ListTodo,
-  Bell,
   Sparkles,
-  Languages,
   Check,
   X,
 } from 'lucide-vue-next'
@@ -31,8 +27,6 @@ import QdTooltip from '@/components/ui/QdTooltip.vue'
 import QdDropdown, { type DropdownActionItem } from '@/components/ui/QdDropdown.vue'
 import { useImeGuard } from '@/utils/ime'
 import { nativeBridge } from '@/services/bridge'
-import { translateText } from '@/services/translator'
-import { useDataStore } from '@/stores/useDataStore'
 
 const props = withDefaults(
   defineProps<{
@@ -69,7 +63,6 @@ const emit = defineEmits<{
 }>()
 
 const { onCompositionStart, onCompositionEnd, shouldIgnoreKey } = useImeGuard()
-const dataStore = useDataStore()
 
 // Typora-style live WYSIWYG by default, with lossless Markdown source toggle
 const viewMode = ref<'wysiwyg' | 'source'>('wysiwyg')
@@ -81,11 +74,9 @@ const showLinkInput = ref(false)
 const linkUrlInput = ref('')
 const linkInputRef = ref<HTMLInputElement | null>(null)
 
-// Selection floating bar state
+// Track current selection for toolbar AI action
 const selectedText = ref('')
 const selectionRange = ref<{ start: number; end: number }>({ start: 0, end: 0 })
-const inlineTranslation = ref<string | null>(null)
-const inlineTranslating = ref(false)
 
 function getEditorMarkdown(ed: { storage: unknown; getText: () => string }): string {
   const storage = ed.storage as { markdown?: { getMarkdown?: () => string } }
@@ -194,24 +185,6 @@ function toggleViewMode() {
       void nextTick(() => editor.value?.commands.focus())
     }
   }
-}
-
-async function translateSelectionInline() {
-  if (!selectedText.value || inlineTranslating.value) return
-  inlineTranslating.value = true
-  inlineTranslation.value = '翻译中…'
-  const res = await translateText(selectedText.value, {
-    provider: dataStore.settings.translationProvider,
-    targetLang: dataStore.settings.translationTargetLang,
-    customUrl: dataStore.settings.customTranslationUrl,
-    aiConfig: {
-      baseUrl: dataStore.settings.aiBaseUrl,
-      model: dataStore.settings.aiModel,
-      timeoutMs: dataStore.settings.aiTimeoutMs,
-    },
-  })
-  inlineTranslating.value = false
-  inlineTranslation.value = res.ok ? res.translatedText : res.error || '翻译失败'
 }
 
 const charCount = computed(() => props.modelValue.replace(/\s/g, '').length)
@@ -449,11 +422,6 @@ function onTextareaKeydown(e: KeyboardEvent) {
   }
 }
 
-async function copySelection() {
-  if (!selectedText.value) return
-  await nativeBridge.writeClipboardText(selectedText.value)
-}
-
 function triggerAi(useSelection: boolean) {
   const isSel = useSelection && selectedText.value.length > 0
   emit('openAi', {
@@ -627,37 +595,6 @@ defineExpose({ focusEditor })
       class="w-full px-3.5 pt-2.5 pb-1.5 text-[18px] leading-[26px] font-semibold bg-transparent text-foreground placeholder:text-muted-foreground/70 outline-none border-none"
       @input="emit('update:title', ($event.target as HTMLInputElement).value)"
     />
-
-    <!-- Floating Selection Bar (works in both WYSIWYG and Source modes) -->
-    <div
-      v-if="selectedText.length > 0"
-      class="mx-3.5 mb-1.5 px-2 py-1 flex items-center gap-1.5 rounded-[var(--radius)] bg-popover border border-border text-[12px] self-start shadow-xs"
-    >
-      <span class="text-muted-foreground mr-1 tabular-nums">已选 {{ selectedText.length }} 字</span>
-      <button type="button" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-muted cursor-pointer" @click="copySelection">
-        <Copy class="w-3.5 h-3.5" /> 复制
-      </button>
-      <button type="button" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-muted cursor-pointer" @click="emit('convertToTodo', selectedText)">
-        <ListTodo class="w-3.5 h-3.5" /> 转待办
-      </button>
-      <button type="button" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-muted cursor-pointer" @click="emit('createReminder', selectedText)">
-        <Bell class="w-3.5 h-3.5" /> 提醒
-      </button>
-      <button type="button" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-muted cursor-pointer" @click="translateSelectionInline">
-        <Languages class="w-3.5 h-3.5 text-info" /> 翻译
-      </button>
-      <button type="button" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-primary font-medium hover:bg-accent cursor-pointer" @click="triggerAi(true)">
-        <Sparkles class="w-3.5 h-3.5" /> AI
-      </button>
-    </div>
-
-    <div
-      v-if="inlineTranslation"
-      class="mx-3.5 mb-1.5 px-3 py-2 rounded-[var(--radius)] bg-popover border border-border text-[13px] flex items-start justify-between gap-2 shadow-2xs"
-    >
-      <span class="text-foreground select-text break-words">{{ inlineTranslation }}</span>
-      <button type="button" class="text-[12px] text-muted-foreground hover:text-foreground cursor-pointer shrink-0" @click="inlineTranslation = null">关闭</button>
-    </div>
 
     <!-- Main Editor Body -->
     <div class="flex-1 min-h-0 flex flex-col overflow-hidden">

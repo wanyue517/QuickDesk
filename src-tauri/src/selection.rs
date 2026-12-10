@@ -72,13 +72,12 @@ mod win_impl {
     use windows_sys::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
-    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_CONTROL,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId,
-        SetWindowsHookExW, MSG, MSLLHOOKSTRUCT, WH_MOUSE_LL, WM_LBUTTONDOWN, WM_LBUTTONUP,
+        CallNextHookEx, GetMessageW, SetWindowsHookExW, MSG, MSLLHOOKSTRUCT, WH_MOUSE_LL,
+        WM_LBUTTONDOWN, WM_LBUTTONUP,
     };
 
     #[derive(Clone, Copy)]
@@ -89,8 +88,8 @@ mod win_impl {
     }
 
     enum HookSignal {
-        Capture(SelectionAnchor),
-        Hide,
+        Capture(SelectionAnchor, i32, i32),
+        Hide(i32, i32),
     }
 
     static HOOK_TX: OnceLock<mpsc::Sender<HookSignal>> = OnceLock::new();
@@ -123,14 +122,23 @@ mod win_impl {
             .unwrap_or(0)
     }
 
-    unsafe fn is_own_window_foreground() -> bool {
-        let hwnd = GetForegroundWindow();
-        if hwnd.is_null() {
+    fn is_point_in_toolbar(app: &AppHandle, x: i32, y: i32) -> bool {
+        let Some(win) = app.get_webview_window("selection-toolbar") else {
+            return false;
+        };
+        if !win.is_visible().unwrap_or(false) {
             return false;
         }
-        let mut pid: u32 = 0;
-        GetWindowThreadProcessId(hwnd, &mut pid);
-        pid == GetCurrentProcessId()
+        let Ok(pos) = win.outer_position() else {
+            return false;
+        };
+        let Ok(size) = win.outer_size() else {
+            return false;
+        };
+        x >= pos.x
+            && x <= pos.x + size.width as i32
+            && y >= pos.y
+            && y <= pos.y + size.height as i32
     }
 
     /// Query the exact physical work area (excluding taskbar) of the monitor containing `(x, y)`.
@@ -254,34 +262,32 @@ mod win_impl {
             if w_param == WM_LBUTTONDOWN as WPARAM {
                 DOWN_POS.store(pack_point(x, y), Ordering::Relaxed);
             } else if w_param == WM_LBUTTONUP as WPARAM {
-                if !is_own_window_foreground() {
-                    let (dx0, dy0) = unpack_point(DOWN_POS.load(Ordering::Relaxed));
-                    let drag_dist = (x - dx0).abs().max((y - dy0).abs());
+                let (dx0, dy0) = unpack_point(DOWN_POS.load(Ordering::Relaxed));
+                let drag_dist = (x - dx0).abs().max((y - dy0).abs());
 
-                    let now = now_ms();
-                    let prev_ms = LAST_UP_MS.swap(now, Ordering::Relaxed);
-                    let (lx, ly) = unpack_point(LAST_UP_POS.swap(pack_point(x, y), Ordering::Relaxed));
-                    let is_dbl_click =
-                        now.saturating_sub(prev_ms) <= 420 && (x - lx).abs() <= 6 && (y - ly).abs() <= 6;
+                let now = now_ms();
+                let prev_ms = LAST_UP_MS.swap(now, Ordering::Relaxed);
+                let (lx, ly) = unpack_point(LAST_UP_POS.swap(pack_point(x, y), Ordering::Relaxed));
+                let is_dbl_click =
+                    now.saturating_sub(prev_ms) <= 420 && (x - lx).abs() <= 6 && (y - ly).abs() <= 6;
 
-                    if let Some(tx) = HOOK_TX.get() {
-                        if drag_dist >= 10 {
-                            let anchor = SelectionAnchor {
-                                center_x: (dx0 + x) / 2,
-                                top_y: dy0.min(y),
-                                bottom_y: dy0.max(y),
-                            };
-                            let _ = tx.send(HookSignal::Capture(anchor));
-                        } else if is_dbl_click {
-                            let anchor = SelectionAnchor {
-                                center_x: x,
-                                top_y: y,
-                                bottom_y: y,
-                            };
-                            let _ = tx.send(HookSignal::Capture(anchor));
-                        } else {
-                            let _ = tx.send(HookSignal::Hide);
-                        }
+                if let Some(tx) = HOOK_TX.get() {
+                    if drag_dist >= 10 {
+                        let anchor = SelectionAnchor {
+                            center_x: (dx0 + x) / 2,
+                            top_y: dy0.min(y),
+                            bottom_y: dy0.max(y),
+                        };
+                        let _ = tx.send(HookSignal::Capture(anchor, x, y));
+                    } else if is_dbl_click {
+                        let anchor = SelectionAnchor {
+                            center_x: x,
+                            top_y: y,
+                            bottom_y: y,
+                        };
+                        let _ = tx.send(HookSignal::Capture(anchor, x, y));
+                    } else {
+                        let _ = tx.send(HookSignal::Hide(x, y));
                     }
                 }
             }
@@ -335,15 +341,18 @@ mod win_impl {
 
             while let Ok(sig) = rx.recv() {
                 match sig {
-                    HookSignal::Hide => {
+                    HookSignal::Hide(x, y) => {
+                        if is_point_in_toolbar(&app, x, y) {
+                            continue;
+                        }
                         if let Some(win) = app.get_webview_window("selection-toolbar") {
                             if win.is_visible().unwrap_or(false) {
                                 let _ = win.hide();
                             }
                         }
                     }
-                    HookSignal::Capture(anchor) => {
-                        if !HOOK_ENABLED.load(Ordering::SeqCst) {
+                    HookSignal::Capture(anchor, x, y) => {
+                        if !HOOK_ENABLED.load(Ordering::SeqCst) || is_point_in_toolbar(&app, x, y) {
                             continue;
                         }
                         thread::sleep(Duration::from_millis(55));

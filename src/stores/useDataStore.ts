@@ -1,6 +1,9 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import type {
+  AiMessage,
+  AiSession,
+  AiSessionScopeType,
   AppSettings,
   BackupPayload,
   CalendarBatch,
@@ -97,6 +100,7 @@ interface PersistedState {
   calendarEntries: CalendarEntry[]
   calendarBatches: CalendarBatch[]
   calendarJournals: CalendarJournal[]
+  aiSessions: AiSession[]
   clipboardItems: ClipboardItem[]
   drafts: Draft[]
   settings: AppSettings
@@ -115,6 +119,7 @@ export const useDataStore = defineStore('data', () => {
   const calendarEntries = ref<CalendarEntry[]>([])
   const calendarBatches = ref<CalendarBatch[]>([])
   const calendarJournals = ref<CalendarJournal[]>([])
+  const aiSessions = ref<AiSession[]>([])
   const clipboardItems = ref<ClipboardItem[]>([])
   const drafts = ref<Draft[]>([])
   const settings = ref<AppSettings>(createDefaultSettings())
@@ -142,6 +147,7 @@ export const useDataStore = defineStore('data', () => {
       calendarEntries: calendarEntries.value,
       calendarBatches: calendarBatches.value,
       calendarJournals: calendarJournals.value,
+      aiSessions: aiSessions.value,
       clipboardItems: clipboardItems.value,
       drafts: drafts.value,
       settings: settings.value,
@@ -162,6 +168,7 @@ export const useDataStore = defineStore('data', () => {
         calendarEntries.value = saved.calendarEntries ?? []
         calendarBatches.value = saved.calendarBatches ?? []
         calendarJournals.value = saved.calendarJournals ?? []
+        aiSessions.value = saved.aiSessions ?? []
         clipboardItems.value = saved.clipboardItems ?? []
         drafts.value = saved.drafts ?? []
         settings.value = {
@@ -1061,6 +1068,76 @@ export const useDataStore = defineStore('data', () => {
     schedulePersist()
   }
 
+  // ==================== AI SESSIONS (Per-item + Daily-refreshed Global) ====================
+  const sortedAiSessions = computed(() =>
+    [...aiSessions.value].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  )
+
+  function getOrCreateAiSession(params: {
+    scopeType: AiSessionScopeType
+    targetId?: string | null
+    title?: string
+    now?: Date
+  }): AiSession {
+    const today = todayLocalDate(params.now)
+    const isGlobal = params.scopeType === 'global' || !params.targetId
+    const scopeKey = isGlobal ? `global:${today}` : `${params.scopeType}:${params.targetId}`
+
+    const existing = aiSessions.value.find((s) => s.scopeKey === scopeKey)
+    if (existing) {
+      if (params.title && params.title.trim() && !isGlobal) {
+        existing.title = params.title.trim()
+      }
+      return existing
+    }
+
+    const nowIso = (params.now ?? new Date()).toISOString()
+    const defaultTitle = isGlobal ? `全局对话 · ${today}` : params.title?.trim() || '会话记录'
+    const session: AiSession = {
+      id: createUuid(),
+      scopeKey,
+      scopeType: isGlobal ? 'global' : params.scopeType,
+      targetId: isGlobal ? null : (params.targetId ?? null),
+      title: defaultTitle,
+      localDate: today,
+      messages: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    }
+    aiSessions.value.unshift(session)
+    schedulePersist()
+    return session
+  }
+
+  function appendAiMessage(sessionId: string, role: 'user' | 'assistant', content: string): AiMessage | null {
+    const session = aiSessions.value.find((s) => s.id === sessionId)
+    if (!session) return null
+    const nowIso = new Date().toISOString()
+    const msg: AiMessage = {
+      id: createUuid(),
+      role,
+      content,
+      createdAt: nowIso,
+    }
+    session.messages.push(msg)
+    session.updatedAt = nowIso
+    schedulePersist()
+    return msg
+  }
+
+  function clearAiSessionMessages(sessionId: string) {
+    const session = aiSessions.value.find((s) => s.id === sessionId)
+    if (!session) return
+    session.messages = []
+    session.updatedAt = new Date().toISOString()
+    schedulePersist()
+  }
+
+  function deleteAiSession(sessionId: string) {
+    aiSessions.value = aiSessions.value.filter((s) => s.id !== sessionId)
+    schedulePersist()
+  }
+
   // ==================== CLIPBOARD ====================
   const sortedClipboardItems = computed(() =>
     [...clipboardItems.value].sort((a, b) => b.lastUsedAt.localeCompare(a.lastUsedAt))
@@ -1342,6 +1419,7 @@ export const useDataStore = defineStore('data', () => {
     calendarEntries,
     calendarBatches,
     calendarJournals,
+    aiSessions,
     clipboardItems,
     drafts,
     settings,
@@ -1352,6 +1430,7 @@ export const useDataStore = defineStore('data', () => {
     dueReminders,
     activeCalendarEntries,
     activeCalendarJournals,
+    sortedAiSessions,
     sortedClipboardItems,
     normalClipboardCount,
     pinnedClipboardCount,
@@ -1401,6 +1480,10 @@ export const useDataStore = defineStore('data', () => {
     updateJournalDay,
     softDeleteCalendarJournal,
     restoreCalendarJournal,
+    getOrCreateAiSession,
+    appendAiMessage,
+    clearAiSessionMessages,
+    deleteAiSession,
     captureClipboardText,
     copyClipboardItem,
     togglePinClipboardItem,

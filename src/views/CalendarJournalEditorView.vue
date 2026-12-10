@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { CheckCircle2, Circle, PanelLeftClose, PanelLeftOpen, Trash2, X } from 'lucide-vue-next'
+import { CheckCircle2, Circle, PanelLeftClose, PanelLeftOpen, Sparkles, Trash2, X } from 'lucide-vue-next'
 import PageHeader from '@/components/common/PageHeader.vue'
 import EmptyErrorState from '@/components/common/EmptyErrorState.vue'
 import QdButton from '@/components/ui/QdButton.vue'
@@ -116,6 +116,24 @@ function deleteJournal() {
         </QdTooltip>
       </template>
       <template #actions>
+        <QdButton
+          v-if="journal"
+          variant="ghost"
+          size="icon"
+          title="针对此记事使用 AI"
+          aria-label="AI 助手"
+          @click="
+            appStore.openAiPanel({
+              mode: 'context',
+              sourceType: 'journal',
+              sourceId: journal.id,
+              label: journal.title,
+              text: journal.days.map((d) => `${d.localDate}: ${d.content || '（空）'}`).join('\n'),
+            })
+          "
+        >
+          <Sparkles class="w-4 h-4 text-primary" :stroke-width="1.75" />
+        </QdButton>
         <QdDatePicker
           v-if="journal"
           v-model="dateToAdd"

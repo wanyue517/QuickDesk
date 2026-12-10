@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ArrowUp, ArrowDown, Bell, Plus, Trash2, PanelLeftClose, PanelLeftOpen } from 'lucide-vue-next'
+import { ArrowUp, ArrowDown, Bell, Plus, Sparkles, Trash2, PanelLeftClose, PanelLeftOpen } from 'lucide-vue-next'
 import PageHeader from '@/components/common/PageHeader.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import EmptyErrorState from '@/components/common/EmptyErrorState.vue'
@@ -177,6 +177,23 @@ function closeDetail() {
           </QdTooltip>
         </template>
         <template #actions>
+          <QdButton
+            variant="ghost"
+            size="icon"
+            title="针对此待办使用 AI"
+            aria-label="AI 助手"
+            @click="
+              appStore.openAiPanel({
+                mode: 'context',
+                sourceType: 'task',
+                sourceId: activeTask.id,
+                label: taskTitle || activeTask.title,
+                text: [taskTitle || activeTask.title, taskDesc].filter(Boolean).join('\n'),
+              })
+            "
+          >
+            <Sparkles class="w-4 h-4 text-primary" :stroke-width="1.75" />
+          </QdButton>
           <QdButton
             variant="ghost"
             size="icon"

@@ -277,4 +277,31 @@ describe('DataStore Integration (PRD A06, A07, A08, A11)', () => {
     expect(res.ok).toBe(true)
     expect(res.translatedText).toBe('数据库')
   })
+
+  it('binds one AI session per item and refreshes global AI session daily while preserving history', () => {
+    const store = useDataStore()
+
+    // Per-item isolated sessions
+    const noteSess1 = store.getOrCreateAiSession({ scopeType: 'note', targetId: 'n1', title: '笔记A' })
+    store.appendAiMessage(noteSess1.id, 'user', '润色一下')
+    const noteSess2 = store.getOrCreateAiSession({ scopeType: 'note', targetId: 'n1', title: '笔记A' })
+    expect(noteSess2.id).toBe(noteSess1.id)
+    expect(noteSess2.messages).toHaveLength(1)
+
+    const remSess = store.getOrCreateAiSession({ scopeType: 'reminder', targetId: 'r1', title: '配置数据库' })
+    expect(remSess.id).not.toBe(noteSess1.id)
+
+    // Global AI session refreshes daily
+    const day1 = new Date(2026, 11, 10, 10, 0, 0)
+    const day2 = new Date(2026, 11, 11, 9, 0, 0)
+    const g1 = store.getOrCreateAiSession({ scopeType: 'global', now: day1 })
+    store.appendAiMessage(g1.id, 'user', '今天的全局问题')
+    const g1Again = store.getOrCreateAiSession({ scopeType: 'global', now: day1 })
+    expect(g1Again.id).toBe(g1.id)
+
+    const g2 = store.getOrCreateAiSession({ scopeType: 'global', now: day2 })
+    expect(g2.id).not.toBe(g1.id)
+    expect(g2.scopeKey).toBe('global:2026-12-11')
+    expect(store.sortedAiSessions.some((s) => s.id === g1.id)).toBe(true)
+  })
 })

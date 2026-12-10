@@ -246,9 +246,30 @@ export interface UndoRecord {
   undo: () => Promise<void> | void
 }
 
+export type AiSessionScopeType = 'global' | 'note' | 'task' | 'reminder' | 'calendar' | 'journal'
+
+export interface AiMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  createdAt: string
+}
+
+export interface AiSession {
+  id: string
+  scopeKey: string // e.g. "global:2026-12-10" or "note:<id>" or "reminder:<id>"
+  scopeType: AiSessionScopeType
+  targetId: string | null
+  title: string
+  localDate: string // YYYY-MM-DD
+  messages: AiMessage[]
+  createdAt: string
+  updatedAt: string
+}
+
 export interface AiContext {
   mode: 'context' | 'global'
-  sourceType?: 'note' | 'calendar' | 'selection'
+  sourceType?: 'note' | 'calendar' | 'selection' | 'task' | 'reminder' | 'journal'
   sourceId?: string
   sourceVersion?: number
   label: string

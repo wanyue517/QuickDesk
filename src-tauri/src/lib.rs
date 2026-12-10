@@ -67,6 +67,12 @@ struct AiHttpResponse {
     body: String,
 }
 
+#[derive(serde::Deserialize)]
+struct AiChatHistoryItem {
+    role: String,
+    content: String,
+}
+
 #[tauri::command]
 async fn ai_chat_proxy(
     state: State<'_, DbState>,
@@ -77,6 +83,7 @@ async fn ai_chat_proxy(
     timeout_ms: u64,
     max_tokens: Option<u32>,
     override_api_key: Option<String>,
+    history: Option<Vec<AiChatHistoryItem>>,
 ) -> Result<AiHttpResponse, String> {
     let key = match override_api_key.filter(|k| !k.trim().is_empty()) {
         Some(k) => k.trim().to_string(),
@@ -89,12 +96,17 @@ async fn ai_chat_proxy(
         .build()
         .map_err(|e| format!("网络客户端初始化失败: {e}"))?;
 
+    let mut messages = vec![serde_json::json!({ "role": "system", "content": system_prompt })];
+    if let Some(items) = history {
+        for h in items {
+            messages.push(serde_json::json!({ "role": h.role, "content": h.content }));
+        }
+    }
+    messages.push(serde_json::json!({ "role": "user", "content": user_prompt }));
+
     let mut payload = serde_json::json!({
         "model": model,
-        "messages": [
-            { "role": "system", "content": system_prompt },
-            { "role": "user", "content": user_prompt }
-        ]
+        "messages": messages
     });
 
     if let Some(mt) = max_tokens {

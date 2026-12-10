@@ -131,6 +131,7 @@ async function callTauriAiProxy(params: {
   timeoutMs: number
   maxTokens?: number
   overrideApiKey?: string
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>
 }): Promise<{ status: number; body: string }> {
   const { invoke } = await import('@tauri-apps/api/core')
   return invoke<{ status: number; body: string }>('ai_chat_proxy', {
@@ -141,6 +142,7 @@ async function callTauriAiProxy(params: {
     timeoutMs: params.timeoutMs,
     maxTokens: params.maxTokens ?? null,
     overrideApiKey: params.overrideApiKey ?? null,
+    history: params.history ?? null,
   })
 }
 
@@ -251,6 +253,7 @@ export async function streamAiCompletion(params: {
   config: AiRequestConfig
   systemPrompt: string
   userPrompt: string
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>
   signal: AbortSignal
   onChunk: (chunk: string) => void
 }): Promise<{ text: string; error?: string }> {
@@ -266,6 +269,7 @@ export async function streamAiCompletion(params: {
         systemPrompt: params.systemPrompt,
         userPrompt: params.userPrompt,
         timeoutMs: params.config.timeoutMs || 30000,
+        history: params.history,
       })
       if (params.signal.aborted) {
         return { text: '', error: '已停止生成' }
@@ -307,6 +311,7 @@ export async function streamAiCompletion(params: {
         stream: true,
         messages: [
           { role: 'system', content: params.systemPrompt },
+          ...(params.history ?? []),
           { role: 'user', content: params.userPrompt },
         ],
       }),

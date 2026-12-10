@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { Clock, PanelLeftClose, PanelLeftOpen, Repeat, Trash2 } from 'lucide-vue-next'
+import { Clock, PanelLeftClose, PanelLeftOpen, Repeat, Sparkles, Trash2 } from 'lucide-vue-next'
 import PageHeader from '@/components/common/PageHeader.vue'
 import QdButton from '@/components/ui/QdButton.vue'
 import QdTooltip from '@/components/ui/QdTooltip.vue'
@@ -216,6 +216,24 @@ function onKeydown(e: KeyboardEvent) {
         </QdTooltip>
       </template>
       <template #actions>
+        <QdButton
+          v-if="editingReminder"
+          variant="ghost"
+          size="icon"
+          title="针对此提醒使用 AI"
+          aria-label="AI 助手"
+          @click="
+            appStore.openAiPanel({
+              mode: 'context',
+              sourceType: 'reminder',
+              sourceId: editingReminder.id,
+              label: editingReminder.content.slice(0, 24),
+              text: editingReminder.content,
+            })
+          "
+        >
+          <Sparkles class="w-4 h-4 text-primary" :stroke-width="1.75" />
+        </QdButton>
         <QdButton
           v-if="editingReminder"
           variant="ghost"

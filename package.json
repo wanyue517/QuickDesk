@@ -1,7 +1,7 @@
 {
   "name": "quickdesk",
   "private": true,
-  "version": "0.1.14",
+  "version": "0.1.15",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -17,6 +17,13 @@
     "@tauri-apps/plugin-notification": "^2.2.2",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
+    "@tiptap/extension-link": "^2.27.3",
+    "@tiptap/extension-placeholder": "^2.27.3",
+    "@tiptap/extension-task-item": "^2.27.3",
+    "@tiptap/extension-task-list": "^2.27.3",
+    "@tiptap/pm": "^2.27.3",
+    "@tiptap/starter-kit": "^2.27.3",
+    "@tiptap/vue-3": "^2.27.3",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "font-pingfang-sc": "^1.0.5",
@@ -24,6 +31,7 @@
     "pinia": "^2.3.1",
     "reka-ui": "^2.2.0",
     "tailwind-merge": "^3.0.1",
+    "tiptap-markdown": "^0.8.10",
     "vue": "^3.5.13"
   },
   "devDependencies": {

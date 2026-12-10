@@ -133,9 +133,77 @@ html.qd-transparent-window #app {
   font-style: italic;
 }
 
-.qd-md-content del {
+.qd-md-content del,
+.qd-md-content s {
   text-decoration: line-through;
   color: var(--muted-foreground);
+}
+
+/* Tiptap / ProseMirror live WYSIWYG Markdown editor */
+.qd-tiptap-editor {
+  font-size: 15px;
+  line-height: 25px;
+  color: var(--foreground);
+  word-break: break-word;
+}
+
+.qd-tiptap-editor:focus {
+  outline: none;
+}
+
+.qd-tiptap-editor p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: var(--muted-foreground);
+  opacity: 0.7;
+  pointer-events: none;
+  height: 0;
+}
+
+.qd-tiptap-editor ul[data-type='taskList'] {
+  list-style: none;
+  padding-left: 2px;
+  margin: 6px 0;
+}
+
+.qd-tiptap-editor ul[data-type='taskList'] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 4px 0;
+}
+
+.qd-tiptap-editor ul[data-type='taskList'] li > label {
+  flex: 0 0 auto;
+  margin-top: 4px;
+  user-select: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.qd-tiptap-editor ul[data-type='taskList'] li > label input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.qd-tiptap-editor ul[data-type='taskList'] li > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.qd-tiptap-editor ul[data-type='taskList'] li > div > p {
+  margin: 0;
+}
+
+.qd-tiptap-editor ul[data-type='taskList'] li[data-checked='true'] > div {
+  text-decoration: line-through;
+  color: var(--muted-foreground);
+}
+
+.qd-tiptap-editor li > p {
+  margin: 2px 0;
 }
 
 .qd-md-content h1 {

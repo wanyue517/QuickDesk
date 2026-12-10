@@ -46,8 +46,8 @@ async function syncWindowToContent() {
   const el = cardRef.value
   if (!el) return
   const rect = el.getBoundingClientRect()
-  const targetW = panelMode.value === 'translate' ? 380 : Math.max(336, Math.ceil(rect.width) + 12)
-  const targetH = Math.max(52, Math.ceil(rect.height) + 12)
+  const targetW = panelMode.value === 'translate' ? 372 : Math.max(332, Math.ceil(rect.width) + 4)
+  const targetH = Math.max(44, Math.ceil(rect.height) + 4)
   try {
     const { invoke } = await import('@tauri-apps/api/core')
     await invoke('resize_selection_toolbar', { width: targetW, height: targetH })
@@ -111,8 +111,7 @@ async function runTranslate() {
   translatedText.value = ''
   translateError.value = null
   copiedTranslation.value = false
-
-  await dataStore.initialize()
+  void syncWindowToContent()
 
   const res = await translateText(capturedText.value, {
     provider: dataStore.settings.translationProvider,
@@ -191,13 +190,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="w-full h-full p-1.5 flex flex-col items-start bg-transparent select-none overflow-hidden">
+  <div class="w-full h-full p-0.5 flex flex-col items-start bg-transparent select-none overflow-hidden">
     <div
       ref="cardRef"
-      class="rounded-[12px] bg-popover text-popover-foreground border border-border/90 shadow-lg overflow-hidden transition-all duration-160 ease-[cubic-bezier(0.22,1,0.36,1)]"
+      class="rounded-[12px] bg-popover text-popover-foreground border border-border shadow-md overflow-hidden transition-all duration-100 ease-out"
       :class="[
         panelMode === 'translate' ? 'w-[368px]' : 'w-fit',
-        visibleAnim ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-1 scale-[0.97]',
+        visibleAnim ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-1 scale-[0.98]',
       ]"
     >
       <!-- Primary Compact Action Pill Bar (no dead gap before close button) -->
@@ -265,7 +264,7 @@ onBeforeUnmount(() => {
       <Transition name="qd-expand">
         <div
           v-if="panelMode === 'reminder'"
-          class="px-2 py-2 border-t border-border bg-card/70 flex items-center gap-1.5 flex-wrap"
+          class="px-2 py-2 border-t border-border bg-popover flex items-center gap-1.5 flex-wrap"
         >
           <button
             v-for="p in reminderPresets"
@@ -279,11 +278,11 @@ onBeforeUnmount(() => {
         </div>
       </Transition>
 
-      <!-- Downward Expanding Translation Panel (auto-fit height, zero wasted transparent space) -->
+      <!-- Downward Expanding Translation Panel (seamless popover background, auto-fit height) -->
       <Transition name="qd-expand">
         <div
           v-if="panelMode === 'translate'"
-          class="px-3 py-2.5 border-t border-border bg-card/85 space-y-2"
+          class="px-3 py-2.5 border-t border-border bg-popover space-y-2"
         >
           <div v-if="translating" class="py-2 flex items-center gap-2 text-[13px] text-muted-foreground">
             <Loader2 class="w-4 h-4 animate-spin text-primary shrink-0" />
@@ -329,11 +328,11 @@ onBeforeUnmount(() => {
 <style scoped>
 .qd-expand-enter-active,
 .qd-expand-leave-active {
-  transition: opacity 150ms cubic-bezier(0.22, 1, 0.36, 1), transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 85ms ease-out, transform 85ms ease-out;
 }
 .qd-expand-enter-from,
 .qd-expand-leave-to {
   opacity: 0;
-  transform: translateY(-4px);
+  transform: translateY(-2px);
 }
 </style>

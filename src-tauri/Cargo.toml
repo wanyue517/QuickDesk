@@ -1,6 +1,6 @@
-﻿[package]
+[package]
 name = "quickdesk"
-version = "0.1.17"
+version = "0.1.18"
 description = "QuickDesk Windows local-first lightweight note & productivity client"
 authors = ["QuickDesk"]
 edition = "2021"

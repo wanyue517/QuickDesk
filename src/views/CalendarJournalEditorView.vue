@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { CheckCircle2, Circle, PanelLeftClose, PanelLeftOpen, Trash2, X } from 'lucide-vue-next'
 import PageHeader from '@/components/common/PageHeader.vue'
 import EmptyErrorState from '@/components/common/EmptyErrorState.vue'
@@ -34,14 +34,39 @@ const journal = computed(() =>
 
 const titleInput = ref('')
 const dateToAdd = ref<string | null>(null)
+const daysContainerRef = ref<HTMLElement | null>(null)
+
+function autoSizeTextarea(el: HTMLTextAreaElement) {
+  el.style.height = 'auto'
+  el.style.height = `${Math.max(el.scrollHeight, 76)}px`
+}
+
+function resizeAllDayTextareas() {
+  void nextTick(() => {
+    const container = daysContainerRef.value
+    if (!container) return
+    const areas = container.querySelectorAll<HTMLTextAreaElement>('textarea[data-auto-grow="true"]')
+    areas.forEach(autoSizeTextarea)
+  })
+}
 
 watch(
   journal,
   (j) => {
-    if (j) titleInput.value = j.title
+    if (j) {
+      titleInput.value = j.title
+      resizeAllDayTextareas()
+    }
   },
   { immediate: true }
 )
+
+watch(
+  () => journal.value?.days.length,
+  () => resizeAllDayTextareas()
+)
+
+onMounted(() => resizeAllDayTextareas())
 
 function saveTitle() {
   if (!journal.value) return
@@ -132,7 +157,7 @@ function deleteJournal() {
       </div>
 
       <!-- Vertically Scrolling Day-by-Day Content Blocks -->
-      <div class="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1">
+      <div ref="daysContainerRef" class="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1">
         <EmptyErrorState
           v-if="journal.days.length === 0"
           message="当前没有日期，点击右上角「+ 添加一天」加入日期"
@@ -175,16 +200,19 @@ function deleteJournal() {
             </button>
           </div>
 
-          <!-- Day Writing Area -->
+          <!-- Auto-Extending Day Writing Area (no internal scrollbars) -->
           <textarea
+            data-auto-grow="true"
             :value="day.content"
             rows="3"
             placeholder="记录当天内容…"
-            class="w-full px-3 py-2.5 text-[14px] leading-[22px] bg-transparent text-foreground placeholder:text-muted-foreground outline-none resize-y min-h-[76px]"
+            class="w-full px-3 py-2.5 text-[14px] leading-[22px] bg-transparent text-foreground placeholder:text-muted-foreground outline-none resize-none overflow-hidden min-h-[76px]"
             @input="
-              dataStore.updateJournalDay(journal.id, day.id, {
-                content: ($event.target as HTMLTextAreaElement).value,
-              })
+              (e) => {
+                const el = e.target as HTMLTextAreaElement
+                autoSizeTextarea(el)
+                dataStore.updateJournalDay(journal!.id, day.id, { content: el.value })
+              }
             "
           />
         </div>

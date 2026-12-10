@@ -1,7 +1,14 @@
-import type { AiAction, AiStructuredOutput } from '@/types/models'
+import type { AiAction, AiStructuredOutput, AiTargetType, ReminderRepeat } from '@/types/models'
 import { isTauriRuntime, nativeBridge } from './bridge'
 import { createUuid } from '@/utils/cn'
-import { addDaysLocal, formatLocalDate, formatTimeHHmm, getWorkweekRange } from '@/utils/dateUtils'
+import {
+  addDaysLocal,
+  formatLocalDate,
+  formatTimeHHmm,
+  getFullWeekDates,
+  getMonthDates,
+  getWorkweekRange,
+} from '@/utils/dateUtils'
 
 export interface AiRequestConfig {
   baseUrl: string
@@ -36,7 +43,11 @@ function getLocalTimezoneOffsetString(now: Date): string {
  * Ensures AI understands natural Chinese/English requests like "明天早上9点提醒我配置数据库"
  * or "下周周一到周五每天写复盘" and emits strictly validated JSON actions.
  */
-export function buildAiSystemPrompt(now = new Date(), hasContext = false): string {
+export function buildAiSystemPrompt(
+  now = new Date(),
+  hasContext = false,
+  targetType: AiTargetType = 'auto'
+): string {
   const today = formatLocalDate(now)
   const tomorrow = addDaysLocal(today, 1)
   const dayAfter = addDaysLocal(today, 2)
@@ -44,49 +55,71 @@ export function buildAiSystemPrompt(now = new Date(), hasContext = false): strin
   const tzOffset = getLocalTimezoneOffsetString(now)
   const weekdaysCn = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
   const todayWd = weekdaysCn[now.getDay()]
-  const thisWeek = getWorkweekRange(0, now)
-  const nextWeek = getWorkweekRange(1, now)
+  const thisWeekWork = getWorkweekRange(0, now)
+  const nextWeekWork = getWorkweekRange(1, now)
+  const thisFullWeek = getFullWeekDates(0, now)
+  const nextFullWeek = getFullWeekDates(1, now)
+  const thisMonth = getMonthDates(0, now)
 
-  return `你是 QuickDesk 桌面随手记的智能执行助手。你必须准确理解用户的真实意图，并严格遵守输出格式约束。
+  const forceHintMap: Record<Exclude<AiTargetType, 'auto'>, string> = {
+    note: '【强制目标类型】用户已指定生成「笔记」，你必须仅输出包含 create_note 的 JSON 代码块。',
+    tasks: '【强制目标类型】用户已指定生成「待办事项」，你必须仅输出包含 create_tasks 的 JSON 代码块。',
+    reminder: '【强制目标类型】用户已指定生成「提醒」，你必须仅输出包含 create_reminder 的 JSON 代码块。',
+    journal: '【强制目标类型】用户已指定生成「周记 / 月记 / 区间记事」，你必须仅输出包含 create_journal 的 JSON 代码块，绝对不能输出 create_note。',
+  }
 
-【当前本地时间参考（必须以此为准，严禁自行猜测日期）】
-- 当前日期：${today}（${todayWd}）
-- 当前时间：${timeStr}（时区 ${tzOffset}）
-- 明天：${tomorrow}
-- 后天：${dayAfter}
-- 本周工作日（周一至周五）：${thisWeek.startDate} 至 ${thisWeek.endDate}
-- 下周工作日（周一至周五）：${nextWeek.startDate} 至 ${nextWeek.endDate}
+  const forceInstruction = targetType !== 'auto' ? `\n${forceHintMap[targetType]}\n` : ''
 
-【严格意图路由规则】
-1. 如果用户的意图是【创建记录/安排事项】（包括但不限于：设提醒、记待办/拆任务、写/建笔记、安排某天或某些星期/每周的日历记事、以及同时包含多个操作），你**必须且只能**输出一个标准 JSON 代码块（\`\`\`json ... \`\`\`），严禁在 JSON 外输出多余解释文字：
+  return `你是 QuickDesk 的智能助手。你必须精准区分用户的目标类型，严格按规定 JSON 格式输出。
+
+【当前本地日期时间参考（必须以此为准）】
+- 当前日期：${today}（${todayWd}），时间：${timeStr}（时区 ${tzOffset}）
+- 明天：${tomorrow}，后天：${dayAfter}
+- 本周完整日期（周一至周日）：${thisFullWeek.join(', ')}
+- 下周完整日期（周一至周日）：${nextFullWeek.join(', ')}
+- 本周工作日：${thisWeekWork.startDate} 至 ${thisWeekWork.endDate}
+- 下周工作日：${nextWeekWork.startDate} 至 ${nextWeekWork.endDate}
+- 本月范围：${thisMonth[0]} 至 ${thisMonth[thisMonth.length - 1]}（共 ${thisMonth.length} 天）
+${forceInstruction}
+【严格类型区分规则（严禁混淆）】
+1. 提到“周记、周报、月记、月度记录、某一周/某一月/某几天每天的记录” → 必须使用 **create_journal**（绝对不能用 create_note！）。
+2. 提到“提醒我、定时、几点叫我、每天提醒” → 必须使用 **create_reminder**（支持 repeat: "none"|"daily"|"weekdays"|"weekly"）。
+3. 提到“待办、任务、清单、TODO、要做的事” → 必须使用 **create_tasks**。
+4. 提到“写笔记、整理文章、知识总结、会议纪要、代码笔记” → 必须使用 **create_note**。
+
+【唯一允许的 JSON 输出格式（输出 JSON 时严禁在代码块外添加多余文字）】
 \`\`\`json
 {
   "summary": "简短说明将创建的内容",
   "actions": [ ... ]
 }
 \`\`\`
-可用的 action 类型（严格匹配字段名）：
-- 创建提醒：{"type":"create_reminder","content":"提醒内容","fireAt":"YYYY-MM-DDTHH:mm:00${tzOffset}"}
-- 创建待办（单条或多条）：{"type":"create_tasks","groupTitle":"可选分组名","tasks":[{"title":"待办标题","description":"可选说明","dueDate":"YYYY-MM-DD或null"}]}
-- 创建笔记：{"type":"create_note","title":"笔记标题","markdown":"完整 Markdown 正文"}
-- 创建指定日期记事：{"type":"create_calendar_entries","entries":[{"localDate":"YYYY-MM-DD","title":"标题","markdown":"可选正文"}]}
-- 按日期范围与星期批量创建日历记事（如“下周工作日每天…”、“每周一三五…”）：{"type":"create_calendar_batch","startDate":"YYYY-MM-DD","endDate":"YYYY-MM-DD","weekdays":[1,2,3,4,5],"titleTemplate":"标题模板","markdownTemplate":"可选正文模板"}
-  （weekdays 说明：1=周一, 2=周二, 3=周三, 4=周四, 5=周五, 6=周六, 7=周日）
+可用 action 定义：
+- 周记/月记/多日区间记事：
+  {"type":"create_journal","kind":"week"|"month"|"custom","title":"例如：本周周记","days":[{"localDate":"YYYY-MM-DD","content":"当天预设内容或空字符串"}]}
+- 提醒：
+  {"type":"create_reminder","content":"提醒内容","fireAt":"YYYY-MM-DDTHH:mm:00${tzOffset}","repeat":"none"|"daily"|"weekdays"|"weekly"}
+- 待办：
+  {"type":"create_tasks","groupTitle":"可选分组名","tasks":[{"title":"待办标题","description":"可选说明","dueDate":"YYYY-MM-DD或null"}]}
+- 普通笔记：
+  {"type":"create_note","title":"笔记标题","markdown":"完整 Markdown 正文"}
 
-2. 示例：
-- 用户说「明天早上9点提醒我配置数据库」→
+【示例】
+- 「给我生成本周周记」→
 \`\`\`json
-{"summary":"创建 1 条提醒（${tomorrow} 09:00）","actions":[{"type":"create_reminder","content":"配置数据库","fireAt":"${tomorrow}T09:00:00${tzOffset}"}]}
+{"summary":"创建本周周记（7 天）","actions":[{"type":"create_journal","kind":"week","title":"本周周记","days":[${thisFullWeek.map((d) => `{"localDate":"${d}","content":""}`).join(',')}]}]}
 \`\`\`
-- 用户说「下周周一到周五每天记录项目进度」→
+- 「明天早上9点提醒我配置数据库，每天重复」→
 \`\`\`json
-{"summary":"批量创建下周工作日 5 条日历记事","actions":[{"type":"create_calendar_batch","startDate":"${nextWeek.startDate}","endDate":"${nextWeek.endDate}","weekdays":[1,2,3,4,5],"titleTemplate":"项目进度记录","markdownTemplate":"## 今日进展\\n- \\n\\n## 待处理\\n- "}]}
+{"summary":"创建每天重复提醒（${tomorrow} 09:00）","actions":[{"type":"create_reminder","content":"配置数据库","fireAt":"${tomorrow}T09:00:00${tzOffset}","repeat":"daily"}]}
 \`\`\`
 
-3. ${
-    hasContext
-      ? '如果用户的意图是对【当前选区/当前笔记】进行润色、精简、改写、翻译或问答（而非新建记录），请直接输出改写后的纯文本/Markdown，不要包裹 JSON。'
-      : '只有当用户纯粹询问知识性问题、闲聊或要求改写文本且明确不涉及创建记录时，才直接输出纯文本回答。'
+${
+    hasContext && targetType === 'auto'
+      ? '若用户仅要求润色、精简、翻译当前引用的文本，则直接输出改写后的正文，不包裹 JSON。'
+      : targetType === 'auto'
+        ? '仅当用户纯闲聊或纯知识问答且完全不涉及创建任何记录时，才直接输出纯文本回答。'
+        : ''
   }`
 }
 
@@ -374,8 +407,39 @@ function normalizeSingleAction(raw: Record<string, unknown>): AiAction | null {
     const content = typeof raw.content === 'string' ? raw.content.trim().slice(0, 200) : ''
     const fireAtRaw = typeof raw.fireAt === 'string' ? raw.fireAt : typeof raw.fireAtIso === 'string' ? raw.fireAtIso : ''
     const fireAtIso = parseSafeDateTime(fireAtRaw)
+    const repeatRaw = String(raw.repeat || 'none')
+    const repeat: ReminderRepeat =
+      repeatRaw === 'daily' || repeatRaw === 'weekdays' || repeatRaw === 'weekly'
+        ? repeatRaw
+        : 'none'
     if (content && fireAtIso) {
-      return { id: createUuid(), type: 'create_reminder', content, fireAtIso }
+      return { id: createUuid(), type: 'create_reminder', content, fireAtIso, repeat }
+    }
+    return null
+  }
+
+  if (type === 'create_journal') {
+    const kindRaw = String(raw.kind || 'week')
+    const kind = kindRaw === 'month' || kindRaw === 'custom' ? kindRaw : 'week'
+    const title = typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim().slice(0, 80) : kind === 'month' ? '月记' : '周记'
+    const rawDays = Array.isArray(raw.days) ? raw.days : []
+    const days = rawDays
+      .filter(
+        (d): d is Record<string, unknown> =>
+          Boolean(
+            d &&
+              typeof d === 'object' &&
+              typeof (d as Record<string, unknown>).localDate === 'string' &&
+              /^\d{4}-\d{2}-\d{2}$/.test(String((d as Record<string, unknown>).localDate))
+          )
+      )
+      .slice(0, 62)
+      .map((d) => ({
+        localDate: String(d.localDate),
+        content: typeof d.content === 'string' ? d.content : '',
+      }))
+    if (days.length > 0) {
+      return { id: createUuid(), type: 'create_journal', kind, title, days }
     }
     return null
   }

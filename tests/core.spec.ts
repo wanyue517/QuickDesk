@@ -251,4 +251,17 @@ describe('DataStore Integration (PRD A06, A07, A08, A11)', () => {
     expect(j.days[0].content).toBe('完成接口联调')
     expect(j.days[0].completed).toBe(true)
   })
+
+  it('routes AI weekly journal requests to create_journal instead of create_note', () => {
+    const prompt = buildAiSystemPrompt(new Date(2026, 11, 10, 9, 0, 0), false, 'journal')
+    expect(prompt).toContain('create_journal')
+    expect(prompt).toContain('绝对不能输出 create_note')
+
+    const parsed = parseStructuredAiOutput(
+      '```json\n{"summary":"创建本周周记","actions":[{"type":"create_journal","kind":"week","title":"本周周记","days":[{"localDate":"2026-12-07","content":"周一计划"},{"localDate":"2026-12-08","content":""}]}]}\n```'
+    )
+    expect(parsed.kind).toBe('actions')
+    expect(parsed.actions).toHaveLength(1)
+    expect(parsed.actions?.[0].type).toBe('create_journal')
+  })
 })

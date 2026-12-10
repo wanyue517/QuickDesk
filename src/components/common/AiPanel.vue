@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import {
   X,
   ArrowUp,
@@ -16,6 +16,7 @@ import {
   CalendarDays,
   CalendarPlus,
   Trash2,
+  Repeat,
 } from 'lucide-vue-next'
 import QdButton from '@/components/ui/QdButton.vue'
 import QdDropdown, { type DropdownActionItem } from '@/components/ui/QdDropdown.vue'
@@ -28,15 +29,17 @@ import {
 } from '@/services/aiClient'
 import { useImeGuard } from '@/utils/ime'
 import { nativeBridge } from '@/services/bridge'
-import type { AiAction, AiStructuredOutput } from '@/types/models'
+import type { AiAction, AiStructuredOutput, AiTargetType } from '@/types/models'
 import { createUuid } from '@/utils/cn'
-import { enumerateBatchDates, formatReminderDisplay } from '@/utils/dateUtils'
+import { enumerateBatchDates, formatReminderDisplay, formatShortMonthDay } from '@/utils/dateUtils'
 
 const appStore = useAppStore()
 const dataStore = useDataStore()
 const { onCompositionStart, onCompositionEnd, shouldIgnoreKey } = useImeGuard()
 
 const promptInput = ref('')
+const promptTextareaRef = ref<HTMLTextAreaElement | null>(null)
+const targetType = ref<AiTargetType>('auto')
 const streaming = ref(false)
 const outputText = ref('')
 const partialInterrupted = ref(false)
@@ -46,6 +49,25 @@ const lastPromptUsed = ref('')
 const pendingActions = ref<AiAction[]>([])
 const actionSummary = ref('')
 let abortController: AbortController | null = null
+
+const targetTypeButtons: Array<{ id: AiTargetType; label: string }> = [
+  { id: 'auto', label: '智能' },
+  { id: 'note', label: '笔记' },
+  { id: 'tasks', label: '待办' },
+  { id: 'reminder', label: '提醒' },
+  { id: 'journal', label: '周记/月记' },
+]
+
+function resizePromptInput() {
+  const el = promptTextareaRef.value
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = `${Math.min(el.scrollHeight, 180)}px`
+}
+
+watch(promptInput, () => {
+  void nextTick(resizePromptInput)
+})
 
 const parsedOutput = computed<AiStructuredOutput | null>(() => {
   if (!outputText.value.trim() || streaming.value) return null
@@ -66,25 +88,20 @@ const hasContext = computed(
   () => Boolean(appStore.aiContext && appStore.aiContext.text.trim().length > 0)
 )
 
-const quickCommands = computed(() =>
-  hasContext.value
-    ? [
-        { id: 'polish', label: '润色', prompt: '请润色以下内容，使其更清晰简洁，直接输出改写后的正文：' },
-        { id: 'condense', label: '精简', prompt: '请精简以下内容，保留关键要点，直接输出精简后的正文：' },
-        { id: 'extract_tasks', label: '提取待办', prompt: '请从以下内容中提取可执行的待办事项并按创建待办格式返回。' },
-      ]
-    : [
-        { id: 'remind_demo', label: '创建提醒', prompt: '明天早上9点提醒我检查工作进度' },
-        { id: 'daily_plan', label: '生成待办', prompt: '帮我生成今天的 3 条核心工作待办清单' },
-        { id: 'week_plan', label: '周日历计划', prompt: '帮我批量创建下周周一到周五的每日工作复盘记事' },
-      ]
-)
+const promptPlaceholder = computed(() => {
+  if (targetType.value === 'note') return '输入主题，AI 将为你生成一篇完整笔记…'
+  if (targetType.value === 'tasks') return '输入任务描述，AI 将拆解为待办事项…'
+  if (targetType.value === 'reminder') return '例如：明天早上9点提醒我配置数据库…'
+  if (targetType.value === 'journal') return '例如：帮我生成本周周记，每天安排复习计划…'
+  return '输入想法或指令，例如：给我生成本周周记…'
+})
 
 watch(
   () => appStore.aiPanelOpen,
   async (open) => {
     if (open) {
       dataStore.hasAiKey = await nativeBridge.hasAiApiKey()
+      void nextTick(resizePromptInput)
     } else if (abortController) {
       abortController.abort()
     }
@@ -94,7 +111,7 @@ watch(
 function removeContext() {
   appStore.aiContext = {
     mode: 'global',
-    label: '无上下文',
+    label: '',
     text: '',
   }
 }
@@ -104,7 +121,7 @@ async function sendPrompt(customPrompt?: string) {
   if (!userInstruction || streaming.value) return
 
   if (!dataStore.hasAiKey) {
-    errorMessage.value = '尚未配置 API Key，请先前往设置。'
+    errorMessage.value = '暂未配置 API Key，请前往设置。'
     return
   }
 
@@ -127,7 +144,7 @@ async function sendPrompt(customPrompt?: string) {
   const ctx = appStore.aiContext
   const fullUserPrompt =
     ctx && ctx.text.trim()
-      ? `${userInstruction}\n\n---\n当前上下文（${ctx.label}）：\n${ctx.text}`
+      ? `${userInstruction}\n\n---\n引用内容（${ctx.label}）：\n${ctx.text}`
       : userInstruction
 
   const res = await streamAiCompletion({
@@ -136,7 +153,7 @@ async function sendPrompt(customPrompt?: string) {
       model: dataStore.settings.aiModel,
       timeoutMs: dataStore.settings.aiTimeoutMs,
     },
-    systemPrompt: buildAiSystemPrompt(new Date(), hasContext.value),
+    systemPrompt: buildAiSystemPrompt(new Date(), hasContext.value, targetType.value),
     userPrompt: fullUserPrompt,
     signal: abortController.signal,
     onChunk: (chunk) => {
@@ -167,14 +184,22 @@ function formatWeekdays(days: number[]): string {
   return days.map((d) => `周${map[d] || d}`).join('、')
 }
 
+function repeatLabel(r?: string) {
+  if (r === 'daily') return '每天重复'
+  if (r === 'weekdays') return '工作日重复'
+  if (r === 'weekly') return '每周重复'
+  return ''
+}
+
 function executeAction(action: AiAction): { label: string; undo: () => void } | null {
   if (action.type === 'create_reminder') {
     if (new Date(action.fireAtIso).getTime() <= Date.now()) {
-      throw new Error(`提醒「${action.content}」的触发时间已过去，请调整指令`)
+      throw new Error(`提醒「${action.content}」的时间已过去`)
     }
     const created = dataStore.createReminder({
       content: action.content,
       fireAtUtc: action.fireAtIso,
+      repeat: action.repeat ?? 'none',
     })
     return {
       label: `提醒（${formatReminderDisplay(created.fireAtUtc)}）`,
@@ -219,41 +244,64 @@ function executeAction(action: AiAction): { label: string; undo: () => void } | 
     }
   }
 
-  if (action.type === 'create_calendar_entries') {
-    const ids: string[] = []
-    for (const e of action.entries) {
-      const created = dataStore.createCalendarEntry({
-        localDate: e.localDate,
-        title: e.title,
-        markdown: e.markdown,
-      })
-      ids.push(created.id)
+  if (action.type === 'create_journal') {
+    const journal = dataStore.createCalendarJournal({
+      title: action.title,
+      kind: action.kind,
+      dates: action.days.map((d) => d.localDate),
+    })
+    for (const src of action.days) {
+      if (src.content) {
+        const matched = journal.days.find((d) => d.localDate === src.localDate)
+        if (matched) {
+          dataStore.updateJournalDay(journal.id, matched.id, { content: src.content })
+        }
+      }
     }
-    if (action.entries.length > 0) {
-      appStore.activeCalendarDate = action.entries[0].localDate
-    }
+    appStore.openCalendarJournal(journal.id)
     return {
-      label: `${ids.length} 条日历记事`,
-      undo: () => ids.forEach((id) => dataStore.softDeleteCalendarEntry(id)),
+      label: `「${journal.title}」`,
+      undo: () => dataStore.softDeleteCalendarJournal(journal.id),
+    }
+  }
+
+  if (action.type === 'create_calendar_entries') {
+    const journal = dataStore.createCalendarJournal({
+      title: action.entries[0]?.title || '日历记事',
+      kind: 'custom',
+      dates: action.entries.map((e) => e.localDate),
+    })
+    for (const src of action.entries) {
+      const matched = journal.days.find((d) => d.localDate === src.localDate)
+      if (matched && (src.markdown || src.title)) {
+        dataStore.updateJournalDay(journal.id, matched.id, {
+          content: src.markdown || src.title,
+        })
+      }
+    }
+    appStore.openCalendarJournal(journal.id)
+    return {
+      label: `「${journal.title}」`,
+      undo: () => dataStore.softDeleteCalendarJournal(journal.id),
     }
   }
 
   if (action.type === 'create_calendar_batch') {
-    const res = dataStore.createCalendarBatch({
-      startDate: action.startDate,
-      endDate: action.endDate,
-      weekdays: action.weekdays,
-      titleTemplate: action.titleTemplate,
-      markdownTemplate: action.markdownTemplate,
-      skipExistingSameTemplate: true,
-      requestId: createUuid(),
+    const { dates } = enumerateBatchDates(action.startDate, action.endDate, action.weekdays)
+    const journal = dataStore.createCalendarJournal({
+      title: action.titleTemplate || '区间记事',
+      kind: dates.length <= 7 ? 'week' : dates.length >= 28 ? 'month' : 'custom',
+      dates,
     })
-    if (res.created.length > 0) {
-      appStore.activeCalendarDate = res.created[0].localDate
+    if (action.markdownTemplate) {
+      for (const day of journal.days) {
+        dataStore.updateJournalDay(journal.id, day.id, { content: action.markdownTemplate })
+      }
     }
+    appStore.openCalendarJournal(journal.id)
     return {
-      label: `${res.created.length} 条批量日历记事`,
-      undo: () => dataStore.undoCalendarBatch(res.batch.id),
+      label: `「${journal.title}」`,
+      undo: () => dataStore.softDeleteCalendarJournal(journal.id),
     }
   }
 
@@ -266,7 +314,7 @@ function confirmSingleAction(action: AiAction) {
     if (res) {
       removePendingAction(action.id)
       if (pendingActions.value.length === 0) outputText.value = ''
-      appStore.registerUndo(`AI 创建 ${res.label}`, res.undo, `已创建 ${res.label}`)
+      appStore.registerUndo(`已创建 ${res.label}`, res.undo, `已创建 ${res.label}`)
     }
   } catch (err) {
     appStore.showToast(err instanceof Error ? err.message : '创建失败', { variant: 'destructive' })
@@ -289,12 +337,12 @@ function confirmAllActions() {
     pendingActions.value = []
     outputText.value = ''
     appStore.registerUndo(
-      `AI 批量创建（${labels.join('、')}）`,
+      `已创建 ${labels.join('、')}`,
       () => undos.forEach((u) => u()),
       `已创建：${labels.join('、')}`
     )
   } catch (err) {
-    appStore.showToast(err instanceof Error ? err.message : '部分操作失败，请检查内容', {
+    appStore.showToast(err instanceof Error ? err.message : '创建失败', {
       variant: 'destructive',
     })
   }
@@ -325,13 +373,13 @@ function applyTextResult(action: 'replace_selection' | 'replace_all' | 'append' 
 
   if (action === 'copy') {
     void nativeBridge.writeClipboardText(text)
-    appStore.showToast('已复制 AI 结果')
+    appStore.showToast('已复制')
     return
   }
 
   if (action === 'save_new') {
     const note = dataStore.createNote(text)
-    appStore.registerUndo('AI 另存笔记', () => dataStore.permanentlyDeleteNote(note.id), '已另存为新笔记')
+    appStore.registerUndo('已另存笔记', () => dataStore.permanentlyDeleteNote(note.id), '已另存为新笔记')
     return
   }
 
@@ -344,7 +392,7 @@ function applyTextResult(action: 'replace_selection' | 'replace_all' | 'append' 
   }
 
   if (checkVersionConflict()) {
-    appStore.showToast('原记录在生成期间已修改，请选择另存为新笔记或重新生成', { variant: 'warning' })
+    appStore.showToast('原文已更新，建议另存为新笔记', { variant: 'warning' })
     return
   }
 
@@ -361,14 +409,7 @@ function applyTextResult(action: 'replace_selection' | 'replace_all' | 'append' 
       nextMd = `${prevMd}\n\n${text}`
     }
     dataStore.updateNote(note.id, { markdown: nextMd })
-    appStore.registerUndo('应用 AI 修改', () => { dataStore.updateNote(note.id, { markdown: prevMd }) }, '已应用 AI 修改')
-  } else if (ctx.sourceType === 'calendar') {
-    const entry = dataStore.calendarEntries.find((c) => c.id === ctx.sourceId)
-    if (!entry) return
-    const prevMd = entry.markdown
-    const nextMd = action === 'append' ? `${prevMd}\n\n${text}` : text
-    dataStore.updateCalendarEntry(entry.id, { markdown: nextMd })
-    appStore.registerUndo('应用 AI 修改', () => dataStore.updateCalendarEntry(entry.id, { markdown: prevMd }), '已应用到日历记事')
+    appStore.registerUndo('已应用修改', () => { dataStore.updateNote(note.id, { markdown: prevMd }) }, '已应用修改')
   }
 }
 
@@ -378,7 +419,7 @@ const moreApplyActions = computed<DropdownActionItem[]>(() => {
     items.push({ id: 'replace_all', label: '替换全文' })
     items.push({ id: 'append', label: '追加到末尾' })
   }
-  items.push({ id: 'save_new', label: '另存为新笔记' })
+  items.push({ id: 'save_new', label: '另存为笔记' })
   items.push({ id: 'copy', label: '复制结果' })
   return items
 })
@@ -394,24 +435,24 @@ function onPromptKeydown(e: KeyboardEvent) {
 
 <template>
   <aside
-    aria-label="AI 助手侧栏"
-    class="w-[var(--app-ai-width)] shrink-0 h-full bg-background border-l border-border flex flex-col p-3 min-h-0"
+    aria-label="AI 助手"
+    class="w-[var(--app-ai-width)] shrink-0 h-full bg-background border-l border-border flex flex-col p-3.5 min-h-0"
   >
     <!-- Header -->
-    <div class="h-7 shrink-0 flex items-center justify-between gap-2 mb-2">
-      <div class="flex items-center gap-1.5">
+    <div class="h-8 shrink-0 flex items-center justify-between gap-2 mb-2.5">
+      <div class="flex items-center gap-2">
         <Sparkles class="w-4 h-4 text-primary" :stroke-width="1.75" />
-        <span class="text-[13px] font-semibold text-foreground">AI 助手</span>
+        <span class="text-[15px] font-semibold text-foreground">AI 助手</span>
       </div>
-      <QdButton variant="ghost" size="icon" class="h-6 w-6" title="关闭" aria-label="关闭" @click="appStore.closeAiPanel()">
-        <X class="w-3.5 h-3.5 text-muted-foreground" :stroke-width="1.75" />
+      <QdButton variant="ghost" size="icon" title="关闭" aria-label="关闭" @click="appStore.closeAiPanel()">
+        <X class="w-4 h-4 text-muted-foreground" :stroke-width="1.75" />
       </QdButton>
     </div>
 
-    <!-- Context scope chip (only shown when referencing a note or selection) -->
+    <!-- Context scope chip -->
     <div
       v-if="hasContext"
-      class="shrink-0 mb-2 flex items-center justify-between gap-1 px-2.5 py-1.5 rounded-[var(--radius)] bg-card border border-border/80 text-[11px] shadow-2xs"
+      class="shrink-0 mb-2.5 flex items-center justify-between gap-1.5 px-3 py-1.5 rounded-[var(--radius)] bg-card border border-border/80 text-[13px] shadow-2xs"
     >
       <span class="text-muted-foreground truncate">
         已引用：<strong class="text-foreground font-medium">{{ appStore.aiContext?.label }}</strong>
@@ -422,65 +463,48 @@ function onPromptKeydown(e: KeyboardEvent) {
         class="text-muted-foreground hover:text-foreground cursor-pointer shrink-0"
         @click="removeContext"
       >
-        <X class="w-3 h-3" />
+        <X class="w-3.5 h-3.5" />
       </button>
     </div>
 
-    <!-- Unconfigured API State -->
+    <!-- Unconfigured State -->
     <div
       v-if="!dataStore.hasAiKey"
-      class="flex-1 flex flex-col items-center justify-center text-center gap-2.5 px-3"
+      class="flex-1 flex flex-col items-center justify-center text-center gap-3 px-4"
     >
-      <p class="text-[12px] leading-[18px] text-muted-foreground">
+      <p class="text-[14px] leading-[22px] text-muted-foreground">
         暂未配置 AI 服务
       </p>
-      <QdButton variant="primary" size="sm" @click="appStore.openSettings('ai')">
-        <Settings class="w-3.5 h-3.5" />
+      <QdButton variant="primary" size="md" @click="appStore.openSettings('ai')">
+        <Settings class="w-4 h-4" />
         <span>前往设置</span>
       </QdButton>
     </div>
 
     <!-- Configured AI Workspace -->
     <template v-else>
-      <!-- Quick Commands -->
-      <div class="shrink-0 mb-2 flex items-center gap-1 flex-wrap">
-        <QdButton
-          v-for="cmd in quickCommands"
-          :key="cmd.id"
-          variant="secondary"
-          size="sm"
-          class="h-6 px-2 text-[11px]"
-          :disabled="streaming"
-          @click="sendPrompt(cmd.prompt)"
-        >
-          {{ cmd.label }}
-        </QdButton>
-      </div>
-
-      <!-- Output / Multi-Action Cards -->
-      <div class="flex-1 min-h-0 overflow-y-auto mb-2 pr-0.5 space-y-2">
+      <!-- Output / Action Cards -->
+      <div class="flex-1 min-h-0 overflow-y-auto mb-3 pr-0.5 space-y-2.5">
         <p
           v-if="!outputText && !streaming && !errorMessage"
-          class="text-[12px] leading-[19px] text-muted-foreground py-2"
+          class="text-[14px] leading-[22px] text-muted-foreground py-2"
         >
-          试试对我说：「明天早上9点提醒我配置数据库」或「创建下周工作复盘」。
+          选择下方类型或直接输入内容，即可生成笔记、待办、提醒或周记/月记。
         </p>
 
-        <!-- Streaming indicator -->
         <div
           v-if="streaming && !outputText"
-          class="p-2.5 rounded-[var(--radius)] bg-card border border-border text-[12px] text-muted-foreground"
+          class="p-3 rounded-[var(--radius)] bg-card border border-border text-[14px] text-muted-foreground"
         >
           思考中…
         </div>
 
-        <!-- Error Banner -->
         <div
           v-if="errorMessage"
-          class="p-2.5 rounded-[var(--radius)] bg-destructive/10 border border-destructive/30 text-[11px] text-destructive flex items-start justify-between gap-1.5"
+          class="p-3 rounded-[var(--radius)] bg-destructive/10 border border-destructive/30 text-[13px] text-destructive flex items-start justify-between gap-2"
         >
-          <div class="flex items-start gap-1.5">
-            <AlertCircle class="w-3.5 h-3.5 shrink-0 mt-0.5" />
+          <div class="flex items-start gap-2">
+            <AlertCircle class="w-4 h-4 shrink-0 mt-0.5" />
             <span>{{ errorMessage }}</span>
           </div>
           <button
@@ -493,108 +517,113 @@ function onPromptKeydown(e: KeyboardEvent) {
           </button>
         </div>
 
-        <!-- Version Conflict Banner -->
         <div
           v-if="versionConflict"
-          class="p-2 rounded-[var(--radius)] bg-warning/10 border border-warning/30 text-[11px] text-warning space-y-1"
+          class="p-2.5 rounded-[var(--radius)] bg-warning/10 border border-warning/30 text-[13px] text-warning space-y-1.5"
         >
-          <p>原记录已被修改，为避免覆盖新编辑，请选择另存为新笔记或重新生成。</p>
-          <div class="flex gap-2">
+          <p>原文已更新，建议另存为新笔记或重新生成。</p>
+          <div class="flex gap-3">
             <button type="button" class="underline font-medium cursor-pointer" @click="applyTextResult('save_new')">另存为新笔记</button>
             <button type="button" class="underline font-medium cursor-pointer" @click="sendPrompt(lastPromptUsed)">重新生成</button>
           </div>
         </div>
 
-        <!-- Structured Multi-Action Execution Cards -->
-        <div v-if="pendingActions.length > 0" class="space-y-2">
-          <div v-if="actionSummary" class="text-[11px] font-medium text-primary px-0.5">
+        <!-- Structured Action Cards -->
+        <div v-if="pendingActions.length > 0" class="space-y-2.5">
+          <div v-if="actionSummary" class="text-[13px] font-medium text-primary px-0.5">
             {{ actionSummary }}
           </div>
 
           <div
             v-for="act in pendingActions"
             :key="act.id"
-            class="p-2.5 bg-card border border-border rounded-[var(--radius)] shadow-2xs space-y-2"
+            class="p-3 bg-card border border-border rounded-[var(--radius)] shadow-2xs space-y-2.5"
           >
-            <!-- Action Card Header -->
             <div class="flex items-center justify-between gap-1">
-              <div class="flex items-center gap-1.5 text-[11px] font-semibold">
+              <div class="flex items-center gap-1.5 text-[13px] font-semibold">
                 <template v-if="act.type === 'create_reminder'">
-                  <Bell class="w-3.5 h-3.5 text-warning" />
-                  <span class="text-warning">创建提醒</span>
+                  <Bell class="w-4 h-4 text-warning" />
+                  <span class="text-warning">新建提醒</span>
                 </template>
                 <template v-else-if="act.type === 'create_tasks'">
-                  <ListTodo class="w-3.5 h-3.5 text-primary" />
-                  <span class="text-primary">创建待办（{{ act.tasks.length }} 条）</span>
+                  <ListTodo class="w-4 h-4 text-primary" />
+                  <span class="text-primary">新建待办（{{ act.tasks.length }} 条）</span>
                 </template>
                 <template v-else-if="act.type === 'create_note'">
-                  <FileText class="w-3.5 h-3.5 text-primary" />
-                  <span class="text-primary">创建笔记</span>
+                  <FileText class="w-4 h-4 text-primary" />
+                  <span class="text-primary">新建笔记</span>
                 </template>
-                <template v-else-if="act.type === 'create_calendar_entries'">
-                  <CalendarDays class="w-3.5 h-3.5 text-info" />
-                  <span class="text-info">创建日历记事（{{ act.entries.length }} 条）</span>
+                <template v-else-if="act.type === 'create_journal'">
+                  <CalendarDays class="w-4 h-4 text-info" />
+                  <span class="text-info">新建{{ act.kind === 'month' ? '月记' : act.kind === 'week' ? '周记' : '区间记事' }}</span>
                 </template>
-                <template v-else-if="act.type === 'create_calendar_batch'">
-                  <CalendarPlus class="w-3.5 h-3.5 text-info" />
-                  <span class="text-info">批量日历记事</span>
+                <template v-else-if="act.type === 'create_calendar_entries' || act.type === 'create_calendar_batch'">
+                  <CalendarPlus class="w-4 h-4 text-info" />
+                  <span class="text-info">新建日历记事</span>
                 </template>
               </div>
               <button
                 type="button"
-                aria-label="移除此操作"
+                aria-label="移除"
                 class="text-muted-foreground hover:text-destructive cursor-pointer"
                 @click="removePendingAction(act.id)"
               >
-                <Trash2 class="w-3.5 h-3.5" />
+                <Trash2 class="w-4 h-4" />
               </button>
             </div>
 
-            <!-- Action Details -->
-            <div v-if="act.type === 'create_reminder'" class="space-y-1 text-[12px]">
+            <!-- Details per type -->
+            <div v-if="act.type === 'create_reminder'" class="space-y-1.5 text-[14px]">
               <input
                 v-model="act.content"
                 type="text"
-                class="w-full px-2 py-1 bg-background border border-input rounded-[var(--radius)] text-foreground text-[12px] outline-none focus:border-ring"
+                class="w-full px-2.5 py-1.5 bg-background border border-input rounded-[var(--radius)] text-foreground text-[14px] outline-none focus:border-ring"
               />
-              <div class="text-[11px] text-muted-foreground tabular-nums">
-                触发时间：<strong class="text-foreground">{{ formatReminderDisplay(act.fireAtIso) }}</strong>
+              <div class="flex items-center gap-2 flex-wrap text-[13px] text-muted-foreground tabular-nums">
+                <span>时间：<strong class="text-foreground">{{ formatReminderDisplay(act.fireAtIso) }}</strong></span>
+                <span v-if="repeatLabel(act.repeat)" class="inline-flex items-center gap-1 text-primary">
+                  <Repeat class="w-3.5 h-3.5" /> {{ repeatLabel(act.repeat) }}
+                </span>
               </div>
             </div>
 
-            <div v-else-if="act.type === 'create_tasks'" class="space-y-1 text-[12px]">
-              <div v-if="act.groupTitle" class="text-[11px] text-muted-foreground">
+            <div v-else-if="act.type === 'create_tasks'" class="space-y-1.5 text-[14px]">
+              <div v-if="act.groupTitle" class="text-[13px] text-muted-foreground">
                 分组：{{ act.groupTitle }}
               </div>
-              <ul class="space-y-1">
-                <li v-for="(t, i) in act.tasks" :key="i" class="flex items-start gap-1.5">
-                  <Check class="w-3.5 h-3.5 text-primary shrink-0 mt-0.5" />
+              <ul class="space-y-1.5">
+                <li v-for="(t, i) in act.tasks" :key="i" class="flex items-start gap-2">
+                  <Check class="w-4 h-4 text-primary shrink-0 mt-0.5" />
                   <div class="min-w-0">
                     <div class="text-foreground">{{ t.title }}</div>
-                    <div v-if="t.description" class="text-[11px] text-muted-foreground">{{ t.description }}</div>
+                    <div v-if="t.description" class="text-[13px] text-muted-foreground">{{ t.description }}</div>
                   </div>
                 </li>
               </ul>
             </div>
 
-            <div v-else-if="act.type === 'create_note'" class="space-y-1 text-[12px]">
+            <div v-else-if="act.type === 'create_note'" class="space-y-1 text-[14px]">
               <div class="font-medium text-foreground">{{ act.title }}</div>
-              <div class="text-[11px] text-muted-foreground line-clamp-3 whitespace-pre-wrap">{{ act.markdown }}</div>
+              <div class="text-[13px] text-muted-foreground line-clamp-3 whitespace-pre-wrap">{{ act.markdown }}</div>
             </div>
 
-            <div v-else-if="act.type === 'create_calendar_entries'" class="space-y-1 text-[12px]">
+            <div v-else-if="act.type === 'create_journal'" class="space-y-1.5 text-[14px]">
+              <div class="font-medium text-foreground">{{ act.title }}</div>
+              <div class="text-[13px] text-muted-foreground tabular-nums">
+                共 {{ act.days.length }} 天（{{ formatShortMonthDay(act.days[0].localDate) }} - {{ formatShortMonthDay(act.days[act.days.length - 1].localDate) }}）
+              </div>
+            </div>
+
+            <div v-else-if="act.type === 'create_calendar_entries'" class="space-y-1 text-[14px]">
               <div v-for="(e, i) in act.entries" :key="i" class="text-foreground tabular-nums">
                 {{ e.localDate }} · {{ e.title || '每日记事' }}
               </div>
             </div>
 
-            <div v-else-if="act.type === 'create_calendar_batch'" class="space-y-1 text-[12px]">
-              <div class="font-medium text-foreground">{{ act.titleTemplate || '批量每日记事' }}</div>
-              <div class="text-[11px] text-muted-foreground tabular-nums">
-                范围：{{ act.startDate }} 至 {{ act.endDate }}（{{ formatWeekdays(act.weekdays) }}）
-              </div>
-              <div class="text-[11px] text-primary tabular-nums">
-                将生成 {{ enumerateBatchDates(act.startDate, act.endDate, act.weekdays).dates.length }} 条独立记事
+            <div v-else-if="act.type === 'create_calendar_batch'" class="space-y-1 text-[14px]">
+              <div class="font-medium text-foreground">{{ act.titleTemplate || '日历记事' }}</div>
+              <div class="text-[13px] text-muted-foreground tabular-nums">
+                {{ act.startDate }} 至 {{ act.endDate }}（{{ formatWeekdays(act.weekdays) }}）
               </div>
             </div>
 
@@ -606,23 +635,23 @@ function onPromptKeydown(e: KeyboardEvent) {
           </div>
 
           <QdButton variant="primary" size="md" class="w-full" @click="confirmAllActions">
-            确认并执行（{{ pendingActions.length }} 项）
+            确认创建（{{ pendingActions.length }} 项）
           </QdButton>
         </div>
 
-        <!-- Plain Text / Markdown Document Block -->
+        <!-- Plain Text Output -->
         <div
           v-else-if="outputText"
-          class="p-2.5 bg-card border border-border rounded-[var(--radius)] space-y-2 shadow-2xs"
+          class="p-3 bg-card border border-border rounded-[var(--radius)] space-y-2.5 shadow-2xs"
         >
-          <div class="text-[12px] leading-[19px] text-foreground whitespace-pre-wrap break-words select-text">
+          <div class="text-[14px] leading-[22px] text-foreground whitespace-pre-wrap break-words select-text">
             {{ outputText }}
           </div>
-          <p v-if="partialInterrupted" class="text-[11px] text-warning">
-            生成未完成（已保留部分输出）
+          <p v-if="partialInterrupted" class="text-[12px] text-warning">
+            生成已中断
           </p>
 
-          <div v-if="!streaming" class="pt-1.5 border-t border-border flex items-center gap-1.5">
+          <div v-if="!streaming" class="pt-2 border-t border-border flex items-center gap-1.5">
             <QdButton
               v-if="hasContext && appStore.aiContext?.sourceType === 'selection'"
               variant="primary"
@@ -652,23 +681,42 @@ function onPromptKeydown(e: KeyboardEvent) {
               <QdButton variant="secondary" size="sm">更多</QdButton>
             </QdDropdown>
 
-            <QdButton variant="ghost" size="icon" class="h-7 w-7 ml-auto" title="复制" aria-label="复制" @click="applyTextResult('copy')">
-              <Copy class="w-3.5 h-3.5 text-muted-foreground" />
+            <QdButton variant="ghost" size="icon" class="ml-auto" title="复制" aria-label="复制" @click="applyTextResult('copy')">
+              <Copy class="w-4 h-4 text-muted-foreground" />
             </QdButton>
-            <QdButton v-if="lastPromptUsed" variant="ghost" size="icon" class="h-7 w-7" title="重新生成" aria-label="重新生成" @click="sendPrompt(lastPromptUsed)">
-              <RotateCcw class="w-3.5 h-3.5 text-muted-foreground" />
+            <QdButton v-if="lastPromptUsed" variant="ghost" size="icon" title="重新生成" aria-label="重新生成" @click="sendPrompt(lastPromptUsed)">
+              <RotateCcw class="w-4 h-4 text-muted-foreground" />
             </QdButton>
           </div>
         </div>
       </div>
 
-      <!-- Prompt Input Box -->
-      <div class="shrink-0 bg-card border border-input focus-within:border-ring focus-within:shadow-xs rounded-[var(--radius)] p-2 flex items-end gap-1.5 transition-all">
+      <!-- Quick Target Type Selector right above Input Box -->
+      <div class="shrink-0 mb-2 flex items-center gap-1.5 flex-wrap">
+        <button
+          v-for="t in targetTypeButtons"
+          :key="t.id"
+          type="button"
+          class="px-2.5 py-1 rounded-[var(--radius)] text-[12px] font-medium whitespace-nowrap transition-colors cursor-pointer"
+          :class="
+            targetType === t.id
+              ? 'bg-primary text-primary-foreground'
+              : 'bg-card border border-border text-muted-foreground hover:text-foreground hover:bg-muted'
+          "
+          @click="targetType = t.id"
+        >
+          {{ t.label }}
+        </button>
+      </div>
+
+      <!-- Auto-Extending Prompt Input Box -->
+      <div class="shrink-0 bg-card border border-input focus-within:border-ring focus-within:shadow-xs rounded-[var(--radius)] p-2.5 flex items-end gap-2 transition-all">
         <textarea
+          ref="promptTextareaRef"
           v-model="promptInput"
           rows="2"
-          placeholder="例如：明天早上9点提醒我配置数据库…"
-          class="flex-1 min-w-0 max-h-24 bg-transparent text-[12px] leading-[18px] text-foreground placeholder:text-muted-foreground outline-none resize-none"
+          :placeholder="promptPlaceholder"
+          class="flex-1 min-w-0 min-h-[44px] max-h-[180px] overflow-y-auto bg-transparent text-[14px] leading-[22px] text-foreground placeholder:text-muted-foreground outline-none resize-none"
           @compositionstart="onCompositionStart"
           @compositionend="onCompositionEnd"
           @keydown="onPromptKeydown"
@@ -677,11 +725,11 @@ function onPromptKeydown(e: KeyboardEvent) {
           v-if="streaming"
           variant="destructive"
           size="icon"
-          title="停止生成"
-          aria-label="停止生成"
+          title="停止"
+          aria-label="停止"
           @click="stopStreaming"
         >
-          <Square class="w-3.5 h-3.5" />
+          <Square class="w-4 h-4" />
         </QdButton>
         <QdButton
           v-else
@@ -692,7 +740,7 @@ function onPromptKeydown(e: KeyboardEvent) {
           :disabled="!promptInput.trim()"
           @click="sendPrompt()"
         >
-          <ArrowUp class="w-3.5 h-3.5" />
+          <ArrowUp class="w-4 h-4" />
         </QdButton>
       </div>
     </template>

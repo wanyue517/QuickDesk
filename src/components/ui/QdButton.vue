@@ -45,7 +45,7 @@ const sizeClasses: Record<ButtonSize, string> = {
 
 const classes = computed(() =>
   cn(
-    'inline-flex items-center justify-center font-medium transition-all duration-120 cursor-pointer select-none',
+    'inline-flex items-center justify-center font-medium whitespace-nowrap shrink-0 transition-all duration-120 cursor-pointer select-none',
     'focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-1',
     'disabled:opacity-50 disabled:pointer-events-none',
     variantClasses[props.variant],

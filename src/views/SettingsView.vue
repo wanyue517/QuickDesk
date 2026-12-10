@@ -348,12 +348,12 @@ function confirmRestore() {
           <div class="space-y-3.5">
             <div>
               <div class="font-medium text-foreground mb-2">预设主题</div>
-              <div class="grid grid-cols-3 gap-2">
+              <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 <button
                   v-for="preset in themePresets"
                   :key="preset.id"
                   type="button"
-                  class="p-2.5 rounded-[var(--radius)] border text-left transition-all cursor-pointer flex items-center justify-between gap-2"
+                  class="p-2.5 rounded-[var(--radius)] border text-left transition-all cursor-pointer flex items-center justify-between gap-2 whitespace-nowrap"
                   :class="
                     dataStore.settings.theme === preset.id
                       ? 'border-primary bg-accent/50 shadow-2xs'
@@ -611,7 +611,7 @@ function confirmRestore() {
           <div class="space-y-3">
             <div class="p-3 bg-card border border-border rounded-[var(--radius)] space-y-1">
               <div class="text-[14px] font-semibold text-foreground">QuickDesk</div>
-              <div class="text-[12px] text-muted-foreground">版本 0.1.5</div>
+              <div class="text-[12px] text-muted-foreground">版本 0.1.6</div>
               <p class="text-[12px] text-muted-foreground leading-[18px]">
                 轻量、快速的个人桌面笔记与效率工具。
               </p>

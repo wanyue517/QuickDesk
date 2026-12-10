@@ -9,6 +9,8 @@ import {
   Pin,
   MoreHorizontal,
   ClipboardPaste,
+  Clipboard,
+  Sparkles,
 } from 'lucide-vue-next'
 import QdButton from '@/components/ui/QdButton.vue'
 import QdDropdown, { type DropdownActionItem } from '@/components/ui/QdDropdown.vue'
@@ -373,24 +375,76 @@ function handleRowMenu(rec: RecentRecord, actionId: string) {
       </div>
     </div>
 
-    <p v-if="saveError" class="mt-1 text-[11px] text-destructive">
+    <p v-if="saveError" class="mt-1 text-[12px] text-destructive">
       {{ saveError }}
     </p>
 
+    <!-- Quick Access Entries for All Modules -->
+    <div class="shrink-0 mt-3 grid grid-cols-3 sm:grid-cols-6 gap-2">
+      <button
+        type="button"
+        class="flex items-center justify-center gap-1.5 h-9 px-2.5 rounded-[var(--radius)] bg-card border border-border hover:bg-muted/80 hover:border-ring/50 text-[13px] font-medium text-foreground whitespace-nowrap transition-colors cursor-pointer"
+        @click="appStore.navigateTab('notes')"
+      >
+        <FileText class="w-4 h-4 text-primary shrink-0" :stroke-width="1.75" />
+        <span>笔记</span>
+      </button>
+      <button
+        type="button"
+        class="flex items-center justify-center gap-1.5 h-9 px-2.5 rounded-[var(--radius)] bg-card border border-border hover:bg-muted/80 hover:border-ring/50 text-[13px] font-medium text-foreground whitespace-nowrap transition-colors cursor-pointer"
+        @click="appStore.navigateTab('todos')"
+      >
+        <ListTodo class="w-4 h-4 text-primary shrink-0" :stroke-width="1.75" />
+        <span>待办</span>
+      </button>
+      <button
+        type="button"
+        class="flex items-center justify-center gap-1.5 h-9 px-2.5 rounded-[var(--radius)] bg-card border border-border hover:bg-muted/80 hover:border-ring/50 text-[13px] font-medium text-foreground whitespace-nowrap transition-colors cursor-pointer"
+        @click="appStore.navigateTab('reminders')"
+      >
+        <Bell class="w-4 h-4 text-warning shrink-0" :stroke-width="1.75" />
+        <span>提醒</span>
+      </button>
+      <button
+        type="button"
+        class="flex items-center justify-center gap-1.5 h-9 px-2.5 rounded-[var(--radius)] bg-card border border-border hover:bg-muted/80 hover:border-ring/50 text-[13px] font-medium text-foreground whitespace-nowrap transition-colors cursor-pointer"
+        @click="appStore.navigateTab('calendar')"
+      >
+        <CalendarDays class="w-4 h-4 text-info shrink-0" :stroke-width="1.75" />
+        <span>周记/月记</span>
+      </button>
+      <button
+        type="button"
+        class="flex items-center justify-center gap-1.5 h-9 px-2.5 rounded-[var(--radius)] bg-card border border-border hover:bg-muted/80 hover:border-ring/50 text-[13px] font-medium text-foreground whitespace-nowrap transition-colors cursor-pointer"
+        @click="appStore.navigateTab('clipboard')"
+      >
+        <Clipboard class="w-4 h-4 text-muted-foreground shrink-0" :stroke-width="1.75" />
+        <span>剪贴板</span>
+      </button>
+      <button
+        type="button"
+        class="flex items-center justify-center gap-1.5 h-9 px-2.5 rounded-[var(--radius)] bg-card border border-border hover:bg-muted/80 hover:border-ring/50 text-[13px] font-medium text-foreground whitespace-nowrap transition-colors cursor-pointer"
+        @click="appStore.openAiPanel({ mode: 'global', label: '', text: '' })"
+      >
+        <Sparkles class="w-4 h-4 text-primary shrink-0" :stroke-width="1.75" />
+        <span>AI 助手</span>
+      </button>
+    </div>
+
     <!-- Lightweight Recent Header -->
-    <div class="shrink-0 mt-2.5 mb-1 flex items-center justify-between gap-2">
+    <div class="shrink-0 mt-3 mb-1.5 flex items-center justify-between gap-2">
       <div class="flex items-center gap-2 min-w-0">
-        <span class="text-[12px] leading-[17px] font-medium text-muted-foreground">最近记录</span>
+        <span class="text-[13px] leading-[19px] font-medium text-muted-foreground">最近记录</span>
         <span
           v-if="todayPendingSummary"
-          class="text-[11px] leading-[16px] text-warning truncate tabular-nums"
+          class="text-[12px] leading-[18px] text-warning truncate tabular-nums"
         >
           {{ todayPendingSummary }}
         </span>
       </div>
       <button
         type="button"
-        class="text-[11px] leading-[16px] text-primary hover:underline cursor-pointer shrink-0"
+        class="text-[13px] leading-[19px] text-primary hover:underline cursor-pointer shrink-0"
         @click="appStore.searchOpen = true"
       >
         全部记录

@@ -251,12 +251,15 @@ export interface AiContext {
   selectionEnd?: number
 }
 
+export type AiTargetType = 'auto' | 'note' | 'tasks' | 'reminder' | 'journal'
+
 export type AiAction =
   | {
       id: string
       type: 'create_reminder'
       content: string
       fireAtIso: string
+      repeat?: ReminderRepeat
     }
   | {
       id: string
@@ -269,6 +272,13 @@ export type AiAction =
       type: 'create_note'
       title: string
       markdown: string
+    }
+  | {
+      id: string
+      type: 'create_journal'
+      kind: 'week' | 'month' | 'custom'
+      title: string
+      days: Array<{ localDate: string; content: string }>
     }
   | {
       id: string

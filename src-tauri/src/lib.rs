@@ -150,11 +150,7 @@ fn set_global_selection_enabled(
 
 #[tauri::command]
 fn resize_selection_toolbar(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window("selection-toolbar") {
-        win.set_size(LogicalSize::new(width, height))
-            .map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    selection::resize_and_reposition_toolbar(&app, width, height)
 }
 
 #[tauri::command]

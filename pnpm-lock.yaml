@@ -29,6 +29,9 @@ importers:
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
+      font-pingfang-sc:
+        specifier: ^1.0.5
+        version: 1.0.5
       lucide-vue-next:
         specifier: ^0.475.0
         version: 0.475.0(vue@3.5.47(typescript@5.9.3))
@@ -829,6 +832,9 @@ packages:
     peerDependenciesMeta:
       picomatch:
         optional: true
+
+  font-pingfang-sc@1.0.5:
+    resolution: {integrity: sha512-1J3xjx+7CK/vOwEEduce79+o/ayZaPJgpZFR00jEX05PBvXED78OBn8J71KFpcd51oKWtaJ0aPuWneQx8hG8pQ==}
 
   fsevents@2.3.3:
     resolution: {integrity: sha512-5xoDfX+fL7faATnagmWPpbFtwh/R77WmMMqqHGS65C3vvB0YHrgF+B1YmZ3441tMj5n63k0212XNoJwzlhffQw==}
@@ -1778,6 +1784,8 @@ snapshots:
   fdir@6.5.0(picomatch@4.0.7):
     optionalDependencies:
       picomatch: 4.0.7
+
+  font-pingfang-sc@1.0.5: {}
 
   fsevents@2.3.3:
     optional: true

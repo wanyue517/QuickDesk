@@ -9,7 +9,7 @@ import {
   Link2,
   Code,
   MoreHorizontal,
-  FileCode2,
+  Pencil,
   Eye,
   Copy,
   ListTodo,
@@ -63,10 +63,16 @@ const emit = defineEmits<{
 const { onCompositionStart, onCompositionEnd, shouldIgnoreKey } = useImeGuard()
 const dataStore = useDataStore()
 
-// Default visual WYSIWYG-like split/preview toggle; editing happens in lossless Markdown engine
-const mode = ref<'visual' | 'source'>('visual')
-const visualEditing = ref(true)
+// Single unified view mode so top-right & bottom preview buttons always stay 100% in sync
+const viewMode = ref<'edit' | 'preview'>('edit')
 const textareaRef = ref<HTMLTextAreaElement | null>(null)
+
+function togglePreviewMode() {
+  viewMode.value = viewMode.value === 'edit' ? 'preview' : 'edit'
+  if (viewMode.value === 'edit') {
+    void nextTick(() => textareaRef.value?.focus())
+  }
+}
 
 // Selection floating bar state
 const selectedText = ref('')
@@ -248,70 +254,70 @@ defineExpose({ focusEditor })
 
 <template>
   <div class="flex-1 min-h-0 flex flex-col bg-app-editor border border-border rounded-[var(--radius)] overflow-hidden">
-    <!-- Compact Toolbar (30px height, U03) -->
-    <div class="h-[30px] shrink-0 flex items-center justify-between gap-1 px-1.5 border-b border-border bg-card">
+    <!-- Toolbar -->
+    <div class="h-9 shrink-0 flex items-center justify-between gap-1.5 px-2 border-b border-border bg-card">
       <div class="flex items-center gap-0.5 overflow-hidden">
         <QdTooltip content="标题">
-          <QdButton variant="ghost" size="icon" class="h-6 w-6" aria-label="标题" @click="insertLinePrefix('## ')">
-            <Heading class="w-3.5 h-3.5" :stroke-width="1.75" />
+          <QdButton variant="ghost" size="icon" class="h-7 w-7" aria-label="标题" @click="viewMode = 'edit'; insertLinePrefix('## ')">
+            <Heading class="w-4 h-4" :stroke-width="1.75" />
           </QdButton>
         </QdTooltip>
         <QdTooltip content="加粗">
-          <QdButton variant="ghost" size="icon" class="h-6 w-6" aria-label="加粗" @click="wrapSelection('**')">
-            <Bold class="w-3.5 h-3.5" :stroke-width="1.75" />
+          <QdButton variant="ghost" size="icon" class="h-7 w-7" aria-label="加粗" @click="viewMode = 'edit'; wrapSelection('**')">
+            <Bold class="w-4 h-4" :stroke-width="1.75" />
           </QdButton>
         </QdTooltip>
         <QdTooltip content="斜体">
-          <QdButton variant="ghost" size="icon" class="h-6 w-6" aria-label="斜体" @click="wrapSelection('*')">
-            <Italic class="w-3.5 h-3.5" :stroke-width="1.75" />
+          <QdButton variant="ghost" size="icon" class="h-7 w-7" aria-label="斜体" @click="viewMode = 'edit'; wrapSelection('*')">
+            <Italic class="w-4 h-4" :stroke-width="1.75" />
           </QdButton>
         </QdTooltip>
         <QdTooltip content="无序列表">
-          <QdButton variant="ghost" size="icon" class="h-6 w-6" aria-label="无序列表" @click="insertLinePrefix('- ')">
-            <List class="w-3.5 h-3.5" :stroke-width="1.75" />
+          <QdButton variant="ghost" size="icon" class="h-7 w-7" aria-label="无序列表" @click="viewMode = 'edit'; insertLinePrefix('- ')">
+            <List class="w-4 h-4" :stroke-width="1.75" />
           </QdButton>
         </QdTooltip>
         <QdTooltip content="任务列表">
-          <QdButton variant="ghost" size="icon" class="h-6 w-6" aria-label="任务列表" @click="insertLinePrefix('- [ ] ')">
-            <CheckSquare class="w-3.5 h-3.5" :stroke-width="1.75" />
+          <QdButton variant="ghost" size="icon" class="h-7 w-7" aria-label="任务列表" @click="viewMode = 'edit'; insertLinePrefix('- [ ] ')">
+            <CheckSquare class="w-4 h-4" :stroke-width="1.75" />
           </QdButton>
         </QdTooltip>
         <QdTooltip content="链接">
-          <QdButton variant="ghost" size="icon" class="h-6 w-6" aria-label="插入链接" @click="wrapSelection('[', '](https://)', '链接标题')">
-            <Link2 class="w-3.5 h-3.5" :stroke-width="1.75" />
+          <QdButton variant="ghost" size="icon" class="h-7 w-7" aria-label="插入链接" @click="viewMode = 'edit'; wrapSelection('[', '](https://)', '链接标题')">
+            <Link2 class="w-4 h-4" :stroke-width="1.75" />
           </QdButton>
         </QdTooltip>
         <QdTooltip content="行内代码">
-          <QdButton variant="ghost" size="icon" class="h-6 w-6" aria-label="行内代码" @click="wrapSelection('`')">
-            <Code class="w-3.5 h-3.5" :stroke-width="1.75" />
+          <QdButton variant="ghost" size="icon" class="h-7 w-7" aria-label="行内代码" @click="viewMode = 'edit'; wrapSelection('`')">
+            <Code class="w-4 h-4" :stroke-width="1.75" />
           </QdButton>
         </QdTooltip>
 
-        <QdDropdown :items="moreToolbarItems" align="start" @select="handleMoreAction">
-          <QdButton variant="ghost" size="icon" class="h-6 w-6" title="更多格式" aria-label="更多格式">
-            <MoreHorizontal class="w-3.5 h-3.5" :stroke-width="1.75" />
+        <QdDropdown :items="moreToolbarItems" align="start" @select="viewMode = 'edit'; handleMoreAction($event)">
+          <QdButton variant="ghost" size="icon" class="h-7 w-7" title="更多格式" aria-label="更多格式">
+            <MoreHorizontal class="w-4 h-4" :stroke-width="1.75" />
           </QdButton>
         </QdDropdown>
       </div>
 
       <div class="flex items-center gap-1 shrink-0">
         <QdTooltip content="AI 辅助当前内容">
-          <QdButton variant="ghost" size="sm" class="h-6 px-1.5 text-[11px]" @click="triggerAi(true)">
-            <Sparkles class="w-3 h-3 text-primary" :stroke-width="1.75" />
+          <QdButton variant="ghost" size="sm" class="h-7 px-2 text-[13px]" @click="triggerAi(true)">
+            <Sparkles class="w-3.5 h-3.5 text-primary" :stroke-width="1.75" />
             <span>AI</span>
           </QdButton>
         </QdTooltip>
-        <QdTooltip :content="mode === 'visual' ? '切换到 Markdown 源码' : '切换到阅读预览'">
+        <QdTooltip :content="viewMode === 'edit' ? '预览渲染效果' : '返回编辑模式'">
           <QdButton
             variant="ghost"
             size="sm"
-            class="h-6 px-1.5 text-[11px]"
-            :class="mode === 'source' ? 'bg-accent text-accent-foreground' : 'text-muted-foreground'"
-            @click="mode = mode === 'visual' ? 'source' : 'visual'"
+            class="h-7 px-2 text-[13px]"
+            :class="viewMode === 'preview' ? 'bg-accent text-accent-foreground' : 'text-muted-foreground'"
+            @click="togglePreviewMode"
           >
-            <FileCode2 v-if="mode === 'visual'" class="w-3 h-3" :stroke-width="1.75" />
-            <Eye v-else class="w-3 h-3" :stroke-width="1.75" />
-            <span>{{ mode === 'visual' ? '源码' : '预览' }}</span>
+            <Eye v-if="viewMode === 'edit'" class="w-3.5 h-3.5" :stroke-width="1.75" />
+            <Pencil v-else class="w-3.5 h-3.5" :stroke-width="1.75" />
+            <span>{{ viewMode === 'edit' ? '预览' : '编辑' }}</span>
           </QdButton>
         </QdTooltip>
       </div>
@@ -323,36 +329,36 @@ defineExpose({ focusEditor })
       type="text"
       :value="title"
       placeholder="输入标题"
-      class="w-full px-2.5 pt-2 pb-1 text-[14px] leading-[20px] font-semibold bg-transparent text-foreground placeholder:text-muted-foreground/70 outline-none border-none"
+      class="w-full px-3 pt-2.5 pb-1.5 text-[16px] leading-[24px] font-semibold bg-transparent text-foreground placeholder:text-muted-foreground/70 outline-none border-none"
       @input="emit('update:title', ($event.target as HTMLInputElement).value)"
     />
 
     <!-- Floating Selection Bar (when text selected in editor) -->
     <div
-      v-if="selectedText.length > 0 && visualEditing"
-      class="mx-2.5 mb-1 px-1.5 py-0.5 flex items-center gap-1 rounded-[var(--radius)] bg-popover border border-border text-[11px] self-start shadow-xs"
+      v-if="selectedText.length > 0 && viewMode === 'edit'"
+      class="mx-3 mb-1.5 px-2 py-1 flex items-center gap-1.5 rounded-[var(--radius)] bg-popover border border-border text-[12px] self-start shadow-xs"
     >
       <span class="text-muted-foreground mr-1 tabular-nums">已选 {{ selectedText.length }} 字</span>
-      <button type="button" class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded hover:bg-muted cursor-pointer" @click="copySelection">
-        <Copy class="w-3 h-3" /> 复制
+      <button type="button" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-muted cursor-pointer" @click="copySelection">
+        <Copy class="w-3.5 h-3.5" /> 复制
       </button>
-      <button type="button" class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded hover:bg-muted cursor-pointer" @click="emit('convertToTodo', selectedText)">
-        <ListTodo class="w-3 h-3" /> 转待办
+      <button type="button" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-muted cursor-pointer" @click="emit('convertToTodo', selectedText)">
+        <ListTodo class="w-3.5 h-3.5" /> 转待办
       </button>
-      <button type="button" class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded hover:bg-muted cursor-pointer" @click="emit('createReminder', selectedText)">
-        <Bell class="w-3 h-3" /> 提醒
+      <button type="button" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-muted cursor-pointer" @click="emit('createReminder', selectedText)">
+        <Bell class="w-3.5 h-3.5" /> 提醒
       </button>
-      <button type="button" class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded hover:bg-muted cursor-pointer" @click="translateSelectionInline">
-        <Languages class="w-3 h-3 text-info" /> 翻译
+      <button type="button" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-muted cursor-pointer" @click="translateSelectionInline">
+        <Languages class="w-3.5 h-3.5 text-info" /> 翻译
       </button>
-      <button type="button" class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-primary font-medium hover:bg-accent cursor-pointer" @click="triggerAi(true)">
-        <Sparkles class="w-3 h-3" /> AI
+      <button type="button" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-primary font-medium hover:bg-accent cursor-pointer" @click="triggerAi(true)">
+        <Sparkles class="w-3.5 h-3.5" /> AI
       </button>
     </div>
 
     <div
       v-if="inlineTranslation"
-      class="mx-2.5 mb-1.5 px-2.5 py-1.5 rounded-[var(--radius)] bg-popover border border-border text-[13px] flex items-start justify-between gap-2 shadow-2xs"
+      class="mx-3 mb-1.5 px-3 py-2 rounded-[var(--radius)] bg-popover border border-border text-[13px] flex items-start justify-between gap-2 shadow-2xs"
     >
       <span class="text-foreground select-text break-words">{{ inlineTranslation }}</span>
       <button type="button" class="text-[12px] text-muted-foreground hover:text-foreground cursor-pointer shrink-0" @click="inlineTranslation = null">关闭</button>
@@ -361,10 +367,10 @@ defineExpose({ focusEditor })
     <!-- Main Editor Body -->
     <div class="flex-1 min-h-0 flex flex-col overflow-hidden">
       <div
-        v-if="mode === 'visual' && !visualEditing"
-        class="flex-1 overflow-y-auto px-2.5 py-1.5 qd-md-content cursor-text"
+        v-if="viewMode === 'preview'"
+        class="flex-1 overflow-y-auto px-3 py-2 qd-md-content select-text cursor-text"
         @click="onPreviewClick"
-        @dblclick="visualEditing = true"
+        @dblclick="togglePreviewMode"
         v-html="renderedHtml || `<p class='text-muted-foreground'>${placeholder}</p>`"
       />
       <textarea
@@ -372,11 +378,7 @@ defineExpose({ focusEditor })
         ref="textareaRef"
         :value="modelValue"
         :placeholder="placeholder"
-        :class="
-          mode === 'source'
-            ? 'flex-1 w-full resize-none bg-transparent px-2.5 py-1.5 font-mono text-[12px] leading-[19px] text-foreground placeholder:text-muted-foreground/70 outline-none overflow-y-auto'
-            : 'flex-1 w-full resize-none bg-transparent px-2.5 py-1.5 text-[14px] leading-[22px] text-foreground placeholder:text-muted-foreground/70 outline-none overflow-y-auto'
-        "
+        class="flex-1 w-full resize-none bg-transparent px-3 py-2 text-[15px] leading-[24px] text-foreground placeholder:text-muted-foreground/70 outline-none overflow-y-auto"
         @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)"
         @select="updateSelection"
         @keyup="updateSelection"
@@ -387,17 +389,16 @@ defineExpose({ focusEditor })
       />
     </div>
 
-    <!-- Compact Status Footer -->
-    <div class="h-6 shrink-0 flex items-center justify-between px-2.5 border-t border-border bg-card text-[11px] leading-[16px] text-muted-foreground">
-      <div class="flex items-center gap-2 min-w-0">
+    <!-- Status Footer -->
+    <div class="h-7 shrink-0 flex items-center justify-between px-3 border-t border-border bg-card text-[12px] leading-[18px] text-muted-foreground">
+      <div class="flex items-center gap-2.5 min-w-0">
         <span class="tabular-nums">{{ charCount }} 字</span>
         <button
-          v-if="mode === 'visual'"
           type="button"
           class="text-primary hover:underline cursor-pointer"
-          @click="visualEditing = !visualEditing"
+          @click="togglePreviewMode"
         >
-          {{ visualEditing ? '预览' : '编辑' }}
+          {{ viewMode === 'edit' ? '预览' : '编辑' }}
         </button>
         <span v-if="saveStatus === 'saving'" class="text-muted-foreground">保存中…</span>
         <span v-else-if="saveStatus === 'saved'" class="text-success">已保存</span>

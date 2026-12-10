@@ -118,31 +118,47 @@ html.qd-transparent-window #app {
 
 /* Markdown WYSIWYG Editorial Paper typography (U03 / U11) */
 .qd-md-content {
-  font-size: 14px;
-  line-height: 22px;
+  font-size: 15px;
+  line-height: 24px;
   color: var(--foreground);
   word-break: break-word;
 }
 
-.qd-md-content h1 {
-  font-size: 20px;
-  line-height: 28px;
+.qd-md-content strong {
   font-weight: 600;
-  margin: 0 0 8px 0;
+  color: var(--foreground);
+}
+
+.qd-md-content em {
+  font-style: italic;
+}
+
+.qd-md-content del {
+  text-decoration: line-through;
+  color: var(--muted-foreground);
+}
+
+.qd-md-content h1 {
+  font-size: 22px;
+  line-height: 30px;
+  font-weight: 600;
+  margin: 4px 0 10px 0;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border);
 }
 
 .qd-md-content h2 {
-  font-size: 17px;
-  line-height: 24px;
+  font-size: 18px;
+  line-height: 26px;
   font-weight: 600;
-  margin: 10px 0 6px 0;
+  margin: 12px 0 6px 0;
 }
 
 .qd-md-content h3 {
-  font-size: 15px;
-  line-height: 22px;
+  font-size: 16px;
+  line-height: 24px;
   font-weight: 600;
-  margin: 8px 0 4px 0;
+  margin: 10px 0 4px 0;
 }
 
 .qd-md-content p {

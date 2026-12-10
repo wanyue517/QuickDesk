@@ -208,19 +208,34 @@ mod win_impl {
         (pos_x, pos_y)
     }
 
+    /// Resize the toolbar while keeping its top-left pill bar anchored in place
+    /// (expands downward cleanly; only shifts up/left if it would overflow monitor work area).
     pub fn resize_and_reposition(app: &AppHandle, logical_w: f64, logical_h: f64) -> Result<(), String> {
         let Some(win) = app.get_webview_window("selection-toolbar") else {
             return Ok(());
         };
+        let scale = win.scale_factor().unwrap_or(1.0);
+        let current_pos = win.outer_position().ok();
+
         win.set_size(LogicalSize::new(logical_w, logical_h))
             .map_err(|e| e.to_string())?;
 
-        if let Ok(guard) = anchor_store().lock() {
-            if let Some(anchor) = *guard {
-                let fallback_scale = win.scale_factor().unwrap_or(1.0);
-                let (pos_x, pos_y) =
-                    compute_clamped_position(app, anchor, logical_w, logical_h, fallback_scale);
-                let _ = win.set_position(PhysicalPosition::new(pos_x, pos_y));
+        if let Some(pos) = current_pos {
+            let work = get_monitor_work_area(pos.x, pos.y);
+            let tb_w = (logical_w * scale).round() as i32;
+            let tb_h = (logical_h * scale).round() as i32;
+            let margin = (8.0 * scale).round() as i32;
+
+            let min_x = work.left + margin;
+            let max_x = (work.right - tb_w - margin).max(min_x);
+            let min_y = work.top + margin;
+            let max_y = (work.bottom - tb_h - margin).max(min_y);
+
+            let clamped_x = pos.x.clamp(min_x, max_x);
+            let clamped_y = pos.y.clamp(min_y, max_y);
+
+            if clamped_x != pos.x || clamped_y != pos.y {
+                let _ = win.set_position(PhysicalPosition::new(clamped_x, clamped_y));
             }
         }
         Ok(())
@@ -359,8 +374,8 @@ mod win_impl {
                                     *guard = Some(anchor);
                                 }
                                 if let Some(win) = app.get_webview_window("selection-toolbar") {
-                                    let logical_w = 396.0;
-                                    let logical_h = 56.0;
+                                    let logical_w = 348.0;
+                                    let logical_h = 54.0;
                                     let fallback_scale = win.scale_factor().unwrap_or(1.0);
                                     let (pos_x, pos_y) = compute_clamped_position(
                                         &app,

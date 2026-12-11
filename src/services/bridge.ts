@@ -213,6 +213,15 @@ export const nativeBridge = {
     return null
   },
 
+  async saveServiceKey(profileId: string, apiKey: string): Promise<void> {
+    if (!isTauriRuntime()) throw new Error('请在桌面客户端配置密钥')
+    await tauriInvoke('save_service_key', { profileId, apiKey })
+  },
+  async hasServiceKey(profileId: string): Promise<boolean> {
+    if (!isTauriRuntime()) return false
+    return tauriInvoke<boolean>('has_service_key', { profileId })
+  },
+
   async loadStateBlob<T>(key: string): Promise<T | null> {
     if (isTauriRuntime()) {
       try {

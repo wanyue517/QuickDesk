@@ -33,6 +33,8 @@ import {
 } from '@/services/aiClient'
 import { useImeGuard } from '@/utils/ime'
 import { nativeBridge } from '@/services/bridge'
+import { resolveService, toAiConfig } from '@/services/serviceProfiles'
+import type { ServiceScene } from '@/types/models'
 import type {
   AiAction,
   AiSession,
@@ -55,6 +57,11 @@ const promptInput = ref('')
 const promptTextareaRef = ref<HTMLTextAreaElement | null>(null)
 const chatScrollRef = ref<HTMLElement | null>(null)
 const targetType = ref<AiTargetType>('auto')
+const activeAiService = computed(() => {
+  const source = appStore.aiContext?.sourceType
+  const scene: ServiceScene = targetType.value !== 'auto' ? targetType.value : source === 'selection' ? 'selection' : source === 'note' ? 'note' : source === 'task' ? 'tasks' : source === 'reminder' ? 'reminder' : source === 'journal' ? 'journal' : 'chat'
+  return resolveService(dataStore.settings, scene)
+})
 const streaming = ref(false)
 const streamingText = ref('')
 const partialInterrupted = ref(false)
@@ -205,7 +212,6 @@ watch(
   () => [appStore.aiPanelOpen, appStore.aiContext?.sourceType, appStore.aiContext?.sourceId],
   async ([open]) => {
     if (open) {
-      dataStore.hasAiKey = await nativeBridge.hasAiApiKey()
       bindSessionForCurrentContext()
       scrollToBottom()
       void nextTick(resizePromptInput)
@@ -229,8 +235,9 @@ async function sendPrompt(customPrompt?: string) {
   const userInstruction = (customPrompt ?? promptInput.value).trim()
   if (!userInstruction || streaming.value) return
 
-  if (!dataStore.hasAiKey) {
-    errorMessage.value = '暂未配置 API Key，请前往设置。'
+  const service = activeAiService.value
+  if (!service) {
+    errorMessage.value = '当前场景尚未启用 AI 服务，请前往设置。'
     return
   }
 
@@ -275,11 +282,7 @@ async function sendPrompt(customPrompt?: string) {
       : userInstruction
 
   const res = await streamAiCompletion({
-    config: {
-      baseUrl: dataStore.settings.aiBaseUrl,
-      model: dataStore.settings.aiModel,
-      timeoutMs: dataStore.settings.aiTimeoutMs,
-    },
+    config: toAiConfig(service),
     systemPrompt: buildAiSystemPrompt(new Date(), hasContext.value, targetType.value),
     userPrompt: fullUserPrompt,
     history: priorHistory,
@@ -731,7 +734,7 @@ function onPromptKeydown(e: KeyboardEvent) {
 
       <!-- Unconfigured State -->
       <div
-        v-if="!dataStore.hasAiKey"
+        v-if="!activeAiService"
         class="flex-1 flex flex-col items-center justify-center text-center gap-3 px-4"
       >
         <p class="text-[14px] leading-[22px] text-muted-foreground">

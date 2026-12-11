@@ -270,12 +270,8 @@ describe('DataStore Integration (PRD A06, A07, A08, A11)', () => {
     expect(detectTargetLanguage('配置数据库', 'auto')).toBe('en')
     expect(detectTargetLanguage('database', 'auto')).toBe('zh')
 
-    const res = await translateText('database', {
-      provider: 'builtin',
-      targetLang: 'auto',
-    })
-    expect(res.ok).toBe(true)
-    expect(res.translatedText).toBe('数据库')
+    const res = await translateText('database', { targetLang: 'zh' })
+    expect(res.ok).toBe(false)
   })
 
   it('binds one AI session per item and refreshes global AI session daily while preserving history', () => {

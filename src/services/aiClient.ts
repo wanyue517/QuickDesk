@@ -14,6 +14,8 @@ export interface AiRequestConfig {
   baseUrl: string
   model: string
   timeoutMs: number
+  profileId?: string
+  proxyUrl?: string
 }
 
 export interface AiTestResult {
@@ -131,6 +133,8 @@ async function callTauriAiProxy(params: {
   timeoutMs: number
   maxTokens?: number
   overrideApiKey?: string
+  profileId?: string
+  proxyUrl?: string
   history?: Array<{ role: 'user' | 'assistant'; content: string }>
 }): Promise<{ status: number; body: string }> {
   const { invoke } = await import('@tauri-apps/api/core')
@@ -143,6 +147,8 @@ async function callTauriAiProxy(params: {
     maxTokens: params.maxTokens ?? null,
     overrideApiKey: params.overrideApiKey ?? null,
     history: params.history ?? null,
+    profileId: params.profileId ?? null,
+    proxyUrl: params.proxyUrl ?? null,
   })
 }
 
@@ -150,7 +156,7 @@ export async function testAiConnection(
   config: AiRequestConfig,
   overrideApiKey?: string
 ): Promise<AiTestResult> {
-  const hasSavedKey = await nativeBridge.hasAiApiKey()
+  const hasSavedKey = config.profileId ? await nativeBridge.hasServiceKey(config.profileId) : await nativeBridge.hasAiApiKey()
   const apiKey =
     overrideApiKey?.trim() ||
     (isTauriRuntime()
@@ -159,7 +165,7 @@ export async function testAiConnection(
         : ''
       : (await nativeBridge.getAiApiKeyForRequest()) || '')
 
-  if (!config.baseUrl.trim() || !config.model.trim() || !apiKey) {
+  if (!config.baseUrl.trim() || !config.model.trim() || (!apiKey && !config.profileId)) {
     return {
       ok: false,
       status: 'not_configured',
@@ -178,6 +184,8 @@ export async function testAiConnection(
         timeoutMs: Math.min(config.timeoutMs || 15000, 15000),
         maxTokens: 4,
         overrideApiKey: overrideApiKey?.trim() || undefined,
+        profileId: config.profileId,
+        proxyUrl: config.proxyUrl,
       })
       const latencyMs = Math.round(performance.now() - start)
       if (res.status === 401 || res.status === 403) {
@@ -270,6 +278,8 @@ export async function streamAiCompletion(params: {
         userPrompt: params.userPrompt,
         timeoutMs: params.config.timeoutMs || 30000,
         history: params.history,
+        profileId: params.config.profileId,
+        proxyUrl: params.config.proxyUrl,
       })
       if (params.signal.aborted) {
         return { text: '', error: '已停止生成' }

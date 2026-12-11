@@ -99,17 +99,20 @@ async fn ai_chat_proxy(
     max_tokens: Option<u32>,
     override_api_key: Option<String>,
     history: Option<Vec<AiChatHistoryItem>>,
+    profile_id: Option<String>,
+    proxy_url: Option<String>,
 ) -> Result<AiHttpResponse, String> {
     let key = match override_api_key.filter(|k| !k.trim().is_empty()) {
-        Some(k) => k.trim().to_string(),
-        None => secrets::get_ai_api_key(&state)?
-            .ok_or_else(|| "尚未配置 API Key".to_string())?,
+        Some(k) => Some(k.trim().to_string()),
+        None => match profile_id.as_deref() {
+            Some(id) => secrets::get_service_key(&state, id)?,
+            None => secrets::get_ai_api_key(&state)?,
+        },
     };
-
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_millis(timeout_ms.clamp(3000, 120000)))
-        .build()
-        .map_err(|e| format!("网络客户端初始化失败: {e}"))?;
+    let url = reqwest::Url::parse(&endpoint).map_err(|_| "AI 接口地址无效".to_string())?;
+    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    if key.is_none() && !local { return Err("尚未配置当前服务的 API Key".into()); }
+    let client = service_client(proxy_url.as_deref(), timeout_ms)?;
 
     let mut messages = vec![serde_json::json!({ "role": "system", "content": system_prompt })];
     if let Some(items) = history {
@@ -128,18 +131,16 @@ async fn ai_chat_proxy(
         payload["max_tokens"] = serde_json::json!(mt);
     }
 
-    let res = client
-        .post(&endpoint)
-        .header("Content-Type", "application/json")
-        .header("Authorization", format!("Bearer {key}"))
-        .json(&payload)
+    let mut request = client.post(url).json(&payload);
+    if let Some(key) = key { request = request.bearer_auth(key); }
+    let res = request
         .send()
         .await
         .map_err(|e| {
             if e.is_timeout() {
                 "请求超时，请检查网络或代理设置".to_string()
             } else {
-                format!("网络连接失败: {e}")
+                format!("网络连接失败: {}", e.without_url())
             }
         })?;
 
@@ -150,10 +151,11 @@ async fn ai_chat_proxy(
 
 // Translation traffic follows the OS/environment proxy by default. A user
 // supplied proxy applies only to translation, not the configured AI endpoint.
-fn translation_client(proxy: Option<&str>) -> Result<reqwest::Client, String> {
+fn service_client(proxy: Option<&str>, timeout_ms: u64) -> Result<reqwest::Client, String> {
     let mut builder = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(6))
-        .timeout(std::time::Duration::from_secs(12))
+        .timeout(std::time::Duration::from_millis(timeout_ms.clamp(3000, 120000)))
+        .redirect(reqwest::redirect::Policy::none())
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36");
     if let Some(value) = proxy.map(str::trim).filter(|s| !s.is_empty()) {
         if value == "direct" {
@@ -203,23 +205,24 @@ async fn translation_json(request: reqwest::RequestBuilder) -> Result<serde_json
 }
 
 #[tauri::command]
-async fn http_get_proxy(url: String, proxy_url: Option<String>) -> Result<String, String> {
-    let client = translation_client(proxy_url.as_deref())?;
-    translation_response(client.get(&url)).await?.text().await.map_err(translation_network_error)
+fn save_service_key(state: State<DbState>, profile_id: String, api_key: String) -> Result<(), String> {
+    secrets::save_service_key(&state, &profile_id, &api_key)
 }
-
-fn parse_mymemory(json: &serde_json::Value) -> Result<String, String> {
-    let status = json.get("responseStatus").and_then(|value| {
-        value.as_u64().or_else(|| value.as_str().and_then(|s| s.parse().ok()))
-    });
-    if status != Some(200) {
-        return Err(match status {
-            Some(429) => "MyMemory 免费额度或频率限制".into(),
-            Some(code) => format!("MyMemory 服务错误码 {code}"),
-            None => "MyMemory 响应缺少状态码".into(),
-        });
-    }
-    nonempty(json.pointer("/responseData/translatedText").and_then(|v| v.as_str()))
+#[tauri::command]
+fn has_service_key(state: State<DbState>, profile_id: String) -> Result<bool, String> {
+    Ok(secrets::get_service_key(&state, &profile_id)?.is_some())
+}
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TranslationProfile {
+    id: String,
+    provider: String,
+    base_url: String,
+    model: String,
+    timeout_ms: u64,
+    proxy_url: String,
+    region: String,
+    access_id: String,
 }
 
 fn nonempty(value: Option<&str>) -> Result<String, String> {
@@ -227,133 +230,125 @@ fn nonempty(value: Option<&str>) -> Result<String, String> {
         .ok_or_else(|| "接口未返回有效译文".into())
 }
 
-async fn translate_with_provider(client: &reqwest::Client, provider: &str, text: &str, target: &str) -> Result<String, String> {
-    let zh = target == "zh";
-    match provider {
-        "mymemory" => {
-            let pair = if zh { "en|zh-CN" } else { "zh-CN|en" };
-            let json = translation_json(client.get("https://api.mymemory.translated.net/get")
-                .query(&[("q", text), ("langpair", pair)])).await?;
-            parse_mymemory(&json)
-        }
-        "google" => {
-            let json = translation_json(client.get("https://translate.googleapis.com/translate_a/single")
-                .query(&[("client", "gtx"), ("sl", "auto"), ("tl", if zh { "zh-CN" } else { "en" }), ("dt", "t"), ("q", text)])).await?;
-            let translated = json.get(0).and_then(|v| v.as_array())
-                .map(|parts| parts.iter().filter_map(|p| p.get(0).and_then(|v| v.as_str())).collect::<Vec<_>>().join(""));
-            nonempty(translated.as_deref())
-        }
-        "edge" => {
-            let token = translation_response(client.get("https://edge.microsoft.com/translate/auth")).await
-                .map_err(|err| format!("获取 Edge 翻译令牌失败: {err}"))?
-                .text().await.map_err(translation_network_error)?;
-            if token.trim().split('.').count() != 3 {
-                return Err("Edge 翻译令牌无效，网页接口可能已变更".into());
-            }
-            let lang = if zh { "zh-Hans" } else { "en" };
-            let json = translation_json(client.post("https://api-edge.cognitive.microsofttranslator.com/translate")
-                .query(&[("api-version", "3.0"), ("to", lang)])
-                .bearer_auth(token.trim())
-                .json(&serde_json::json!([{ "Text": text }]))).await?;
-            nonempty(json.pointer("/0/translations/0/text").and_then(|v| v.as_str()))
-        }
-        "youdao" => {
-            let json = translation_json(client.get("https://fanyi.youdao.com/translate")
-                .query(&[("doctype", "json"), ("type", if zh { "EN2ZH_CN" } else { "ZH_CN2EN" }), ("i", text)])).await?;
-            if let Some(code) = json.get("errorCode") {
-                if code.as_i64() != Some(0) && code.as_str() != Some("0") {
-                    return Err("有道网页接口拒绝请求或已变更".into());
-                }
-            }
-            let output = json.get("translateResult").and_then(|v| v.as_array())
-                .map(|paras| paras.iter().filter_map(|p| p.as_array())
-                    .map(|segs| segs.iter().filter_map(|s| s.get("tgt").and_then(|v| v.as_str())).collect::<Vec<_>>().join(""))
-                    .collect::<Vec<_>>().join("\n"));
-            nonempty(output.as_deref())
-        }
-        _ => Err("不支持的翻译源".into()),
-    }
+fn rpc_encode(s: &str) -> String {
+    percent_encoding::utf8_percent_encode(s, &percent_encoding::NON_ALPHANUMERIC)
+        .to_string().replace("%2D", "-").replace("%5F", "_").replace("%2E", ".").replace("%7E", "~")
+}
+
+fn aliyun_signed_form(text: &str, target: &str, access_id: &str, key: &str, timestamp: &str, nonce: &str) -> Result<Vec<(String, String)>, String> {
+    use base64::Engine;
+    use hmac::{Hmac, Mac};
+    let mut fields = std::collections::BTreeMap::from([
+        ("AccessKeyId", access_id), ("Action", "TranslateGeneral"), ("Format", "JSON"),
+        ("FormatType", "text"), ("Scene", "general"), ("SignatureMethod", "HMAC-SHA1"),
+        ("SignatureNonce", nonce), ("SignatureVersion", "1.0"), ("SourceLanguage", "auto"),
+        ("SourceText", text), ("TargetLanguage", target), ("Timestamp", timestamp), ("Version", "2018-10-12"),
+    ]);
+    let canonical = fields.iter().map(|(k,v)| format!("{}={}", rpc_encode(k), rpc_encode(v))).collect::<Vec<_>>().join("&");
+    let string_to_sign = format!("POST&%2F&{}", rpc_encode(&canonical));
+    let secret = format!("{key}&");
+    let mut mac = Hmac::<sha1::Sha1>::new_from_slice(secret.as_bytes()).map_err(|_| "签名密钥无效".to_string())?;
+    mac.update(string_to_sign.as_bytes());
+    let signature = base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes());
+    fields.insert("Signature", &signature);
+    Ok(fields.into_iter().map(|(k,v)| (k.to_owned(),v.to_owned())).collect())
 }
 
 #[tauri::command]
-fn save_translation_api_key(provider: String, api_key: String) -> Result<(), String> {
-    secrets::save_translation_key(&provider, &api_key)
-}
-
-#[tauri::command]
-fn has_translation_api_key(provider: String) -> Result<bool, String> {
-    Ok(secrets::get_translation_key(&provider)?.is_some())
-}
-
-#[tauri::command]
-async fn official_translate(text: String, target: String, provider: String, proxy_url: Option<String>, azure_region: Option<String>) -> Result<String, String> {
-    let key = secrets::get_translation_key(&provider)?.ok_or_else(|| "请先在设置中保存此翻译服务的 API Key".to_string())?;
+async fn profile_translate(state: State<'_, DbState>, profile: TranslationProfile, text: String, target: String) -> Result<String, String> {
     if text.trim().is_empty() { return Err("没有可翻译的内容".into()); }
     if !matches!(target.as_str(), "zh" | "en") { return Err("不支持的目标语言".into()); }
-    let client = translation_client(proxy_url.as_deref())?;
+    let provider = profile.provider.as_str();
+    let key = secrets::get_service_key(&state, &profile.id)?.unwrap_or_default();
+    if key.is_empty() && !matches!(provider, "libretranslate" | "custom") { return Err("请先保存该服务的密钥".into()); }
+    let client = service_client(Some(&profile.proxy_url), profile.timeout_ms)?;
     let zh = target == "zh";
-    match provider.as_str() {
+    match provider {
         "azure" => {
             let mut request = client.post("https://api.cognitive.microsofttranslator.com/translate")
                 .query(&[("api-version", "3.0"), ("to", if zh { "zh-Hans" } else { "en" })])
                 .header("Ocp-Apim-Subscription-Key", key)
                 .json(&serde_json::json!([{ "Text": text }]));
-            if let Some(region) = azure_region.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                request = request.header("Ocp-Apim-Subscription-Region", region);
-            }
+            if !profile.region.trim().is_empty() { request = request.header("Ocp-Apim-Subscription-Region", profile.region.trim()); }
             let json = translation_json(request).await?;
             nonempty(json.pointer("/0/translations/0/text").and_then(|v| v.as_str()))
         }
         "deepl" => {
             let endpoint = if key.ends_with(":fx") { "https://api-free.deepl.com/v2/translate" } else { "https://api.deepl.com/v2/translate" };
-            let json = translation_json(client.post(endpoint)
-                .header("Authorization", format!("DeepL-Auth-Key {key}"))
+            let json = translation_json(client.post(endpoint).header("Authorization", format!("DeepL-Auth-Key {key}"))
                 .json(&serde_json::json!({"text":[text],"target_lang":if zh {"ZH-HANS"} else {"EN-US"}}))).await?;
             nonempty(json.pointer("/translations/0/text").and_then(|v| v.as_str()))
         }
+        "google_cloud" => {
+            let json = translation_json(client.post("https://translation.googleapis.com/language/translate/v2")
+                .header("x-goog-api-key", key).json(&serde_json::json!({"q":text,"target":if zh {"zh-CN"} else {"en"},"format":"text"}))).await?;
+            nonempty(json.pointer("/data/translations/0/translatedText").and_then(|v| v.as_str()))
+        }
+        "qwen_mt" => {
+            if profile.model.trim().is_empty() || profile.base_url.trim().is_empty() { return Err("请配置接口地址与翻译模型".into()); }
+            let base = profile.base_url.trim().trim_end_matches('/');
+            let endpoint = if base.ends_with("/chat/completions") { base.to_owned() } else { format!("{base}/chat/completions") };
+            let json = translation_json(client.post(endpoint).bearer_auth(key)
+                .json(&serde_json::json!({"model":profile.model,"messages":[{"role":"user","content":text}],"translation_options":{"source_lang":"auto","target_lang":if zh {"Chinese"} else {"English"}}}))).await?;
+            nonempty(json.pointer("/choices/0/message/content").and_then(|v| v.as_str()))
+        }
+        "aliyun" => {
+            if profile.access_id.trim().is_empty() { return Err("请填写 AccessKey ID".into()); }
+            let timestamp = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+            let nonce = uuid::Uuid::new_v4().to_string();
+            let fields = aliyun_signed_form(&text, &target, profile.access_id.trim(), &key, &timestamp, &nonce)?;
+            let json = translation_json(client.post("https://mt.aliyuncs.com/").form(&fields)).await?;
+            nonempty(json.pointer("/Data/Translated").and_then(|v| v.as_str()))
+        }
+        "baidu" => {
+            if profile.access_id.trim().is_empty() { return Err("请填写 APP ID".into()); }
+            let salt = uuid::Uuid::new_v4().simple().to_string();
+            let sign = format!("{:x}", md5::compute(format!("{}{}{}{}", profile.access_id.trim(), text, salt, key)));
+            let json = translation_json(client.post("https://fanyi-api.baidu.com/api/trans/vip/translate").form(&[
+                ("q",text.as_str()),("from","auto"),("to",target.as_str()),("appid",profile.access_id.trim()),("salt",&salt),("sign",&sign)
+            ])).await?;
+            let output = json.get("trans_result").and_then(|v| v.as_array()).map(|items| items.iter().filter_map(|v|v.get("dst").and_then(|v|v.as_str())).collect::<Vec<_>>().join("\n"));
+            if let Some(code) = json.get("error_code").and_then(|v|v.as_str()) { return Err(format!("百度翻译错误码 {code}")); }
+            nonempty(output.as_deref())
+        }
+        "libretranslate" => {
+            let url = reqwest::Url::parse(profile.base_url.trim()).map_err(|_| "请填写 LibreTranslate /translate 地址".to_string())?;
+            let mut body = serde_json::json!({"q":text,"source":"auto","target":target,"format":"text"});
+            if !key.is_empty() { body["api_key"] = serde_json::json!(key); }
+            let json = translation_json(client.post(url).json(&body)).await?;
+            nonempty(json.get("translatedText").and_then(|v|v.as_str()))
+        }
+        "custom" => {
+            let base = profile.base_url.trim();
+            let mut url = if base.contains("{text}") { reqwest::Url::parse(&base.replace("{text}", &rpc_encode(&text)).replace("{to}", &target)) }
+                else { reqwest::Url::parse(base) }.map_err(|_| "自定义接口地址无效".to_string())?;
+            if !base.contains("{text}") { url.query_pairs_mut().append_pair("text", &text).append_pair("to", &target); }
+            let mut request = client.get(url);
+            if !key.is_empty() { request = request.bearer_auth(key); }
+            let raw = translation_response(request).await?.text().await.map_err(translation_network_error)?;
+            if let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if json.get("error").is_some() || json.get("success").and_then(|v|v.as_bool()) == Some(false) { return Err("自定义接口返回错误".into()); }
+                return nonempty(json.get("translatedText").or_else(||json.get("result")).and_then(|v|v.as_str()).or_else(||json.pointer("/data/translatedText").and_then(|v|v.as_str())).or_else(||json.get("data").and_then(|v|v.as_str())));
+            }
+            if raw.trim_start().starts_with(['<','{','[']) { return Err("自定义接口响应格式错误".into()); }
+            nonempty(Some(&raw))
+        }
         _ => Err("不支持的翻译服务".into()),
     }
-}
-
-#[tauri::command]
-async fn builtin_translate(text: String, target: String, provider: Option<String>, proxy_url: Option<String>) -> Result<String, String> {
-    let text = text.trim();
-    if text.is_empty() { return Err("没有可翻译的内容".into()); }
-    if !matches!(target.as_str(), "zh" | "en") { return Err("不支持的目标语言".into()); }
-    let provider = provider.as_deref().unwrap_or("builtin");
-    let client = translation_client(proxy_url.as_deref())?;
-    let sources: &[&str] = if provider == "builtin" {
-        &["mymemory", "google"]
-    } else {
-        std::slice::from_ref(&provider)
-    };
-    let mut failures = Vec::new();
-    for &source in sources {
-        match translate_with_provider(&client, source, text, &target).await {
-            Ok(output) => return Ok(output),
-            Err(error) => failures.push(format!("{source}: {error}")),
-        }
-    }
-    Err(failures.join("\n"))
 }
 
 #[cfg(test)]
 mod translation_tests {
     use super::*;
     #[test]
-    fn parses_mymemory_status_and_rejects_quota_errors() {
-        for status in [serde_json::json!(200), serde_json::json!("200")] {
-            let json = serde_json::json!({"responseStatus":status,"responseData":{"translatedText":"早上好"}});
-            assert_eq!(parse_mymemory(&json).unwrap(), "早上好");
-        }
-        let error = serde_json::json!({"responseStatus":429,"responseData":{"translatedText":"quota exceeded"}});
-        assert!(parse_mymemory(&error).is_err());
+    fn rpc_encoding_keeps_unreserved_characters() {
+        assert_eq!(rpc_encode("a b+中~-_."), "a%20b%2B%E4%B8%AD~-_.");
     }
     #[test]
-    fn rejects_proxy_credentials_and_invalid_schemes() {
-        assert!(translation_client(Some("http://user:pass@localhost:7897")).is_err());
-        assert!(translation_client(Some("ftp://localhost:7897")).is_err());
-        assert!(translation_client(Some("direct")).is_ok());
+    fn signed_rpc_has_required_parameters() {
+        let fields = aliyun_signed_form("hello", "zh", "test", "secret", "2026-12-11T00:00:00Z", "nonce").unwrap();
+        assert!(fields.iter().any(|(k,v)| k == "Signature" && !v.is_empty()));
+        assert!(fields.iter().any(|(k,v)| k == "Action" && v == "TranslateGeneral"));
     }
 }
 
@@ -596,11 +591,9 @@ pub fn run() {
             has_ai_api_key,
             get_ai_api_key_internal,
             ai_chat_proxy,
-            http_get_proxy,
-            builtin_translate,
-            save_translation_api_key,
-            has_translation_api_key,
-            official_translate,
+            save_service_key,
+            has_service_key,
+            profile_translate,
             set_global_selection_enabled,
             apply_live_window_settings,
             resize_selection_toolbar,

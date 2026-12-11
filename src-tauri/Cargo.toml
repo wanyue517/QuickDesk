@@ -1,6 +1,6 @@
 [package]
 name = "quickdesk"
-version = "0.1.27"
+version = "0.1.28"
 description = "QuickDesk Windows local-first lightweight note & productivity client"
 authors = ["QuickDesk"]
 edition = "2021"
@@ -26,6 +26,13 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 arboard = "3"
 keyring = { version = "3", features = ["windows-native"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "system-proxy", "socks"] }
+base64 = "0.22"
+hmac = "0.12"
+sha1 = "0.10"
+percent-encoding = "2"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+uuid = { version = "1", features = ["v4"] }
+md5 = "0.7"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [

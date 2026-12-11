@@ -15,6 +15,7 @@ import { useDataStore, createDefaultSettings } from '@/stores/useDataStore'
 import type { AppSettings } from '@/types/models'
 import { computeReminderPreset, type ReminderPresetKey } from '@/utils/dateUtils'
 import { translateText } from '@/services/translator'
+import { migrateServiceSettings, resolveService } from '@/services/serviceProfiles'
 import { isTauriRuntime, nativeBridge } from '@/services/bridge'
 
 const dataStore = useDataStore()
@@ -144,16 +145,8 @@ async function runTranslate() {
   const id = captureId.value
   const run = ++translationRun
   const res = await translateText(capturedText.value, {
-    provider: dataStore.settings.translationProvider,
+    profile: resolveService(dataStore.settings, 'translation'),
     targetLang: dataStore.settings.translationTargetLang,
-    customUrl: dataStore.settings.customTranslationUrl,
-    proxyUrl: dataStore.settings.translationProxyUrl,
-    azureRegion: dataStore.settings.translationAzureRegion,
-    aiConfig: {
-      baseUrl: dataStore.settings.aiBaseUrl,
-      model: dataStore.settings.aiModel,
-      timeoutMs: dataStore.settings.aiTimeoutMs,
-    },
   }).catch((err: unknown) => ({ ok: false, translatedText: '', providerLabel: '', detectedDirection: '', error: err instanceof Error ? err.message : String(err) }))
 
   if (captureId.value !== id || translationRun !== run) return
@@ -193,7 +186,7 @@ onMounted(async () => {
     unlistenSettings = await listen<{ settings: AppSettings; revision: number }>('quickdesk://settings-changed', ({ payload }) => {
       if (payload.revision < settingsRevision) return
       settingsRevision = payload.revision
-      dataStore.settings = { ...createDefaultSettings(), ...payload.settings }
+      dataStore.settings = migrateServiceSettings({ ...createDefaultSettings(), ...payload.settings })
       dataStore.applyThemeAndDensity()
     })
     unlistenDismiss = await listen<number>('quickdesk://selection-dismissed', ({ payload }) => {
@@ -219,7 +212,7 @@ onMounted(async () => {
     const saved = await nativeBridge.loadStateBlob<{ settings?: Partial<AppSettings> }>('state_v1')
     const separate = await nativeBridge.loadStateBlob<Partial<AppSettings>>('settings_v1')
     if (settingsRevision === 0) {
-      dataStore.settings = { ...createDefaultSettings(), ...saved?.settings, ...separate }
+      dataStore.settings = migrateServiceSettings({ ...createDefaultSettings(), ...saved?.settings, ...separate })
       dataStore.applyThemeAndDensity()
     }
     await emitTo('main', 'quickdesk://settings-request')

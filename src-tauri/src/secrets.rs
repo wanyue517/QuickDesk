@@ -83,3 +83,40 @@ pub fn get_translation_key(provider: &str) -> Result<Option<String>, String> {
         Err(_) => Err("无法读取系统凭据管理器中的翻译密钥".into()),
     }
 }
+
+fn profile_entry(id: &str) -> Result<Entry, String> {
+    if id.is_empty() || id.len() > 80 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+        return Err("配置 ID 无效".into());
+    }
+    Entry::new(SERVICE_NAME, &format!("service_{id}")).map_err(|_| "无法打开系统凭据管理器".into())
+}
+pub fn save_service_key(db: &DbState, id: &str, key: &str) -> Result<(), String> {
+    match id {
+        "legacy-ai" => return save_ai_api_key(db, key),
+        "legacy-azure" => return save_translation_key("azure", key),
+        "legacy-deepl" => return save_translation_key("deepl", key),
+        _ => {}
+    }
+    let entry = profile_entry(id)?;
+    if key.trim().is_empty() {
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(_) => Err("无法删除服务密钥".into()),
+        }
+    } else {
+        entry.set_password(key.trim()).map_err(|_| "无法保存服务密钥".into())
+    }
+}
+pub fn get_service_key(db: &DbState, id: &str) -> Result<Option<String>, String> {
+    match id {
+        "legacy-ai" => return get_ai_api_key(db),
+        "legacy-azure" => return get_translation_key("azure"),
+        "legacy-deepl" => return get_translation_key("deepl"),
+        _ => {}
+    }
+    match profile_entry(id)?.get_password() {
+        Ok(key) => Ok(Some(key)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(_) => Err("无法读取服务密钥".into()),
+    }
+}

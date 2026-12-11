@@ -161,6 +161,20 @@ export interface ShortcutBinding {
   conflictMessage?: string
 }
 
+export type ServiceProvider = 'ai' | 'qwen_mt' | 'azure' | 'deepl' | 'google_cloud' | 'aliyun' | 'baidu' | 'libretranslate' | 'custom'
+export type ServiceScene = 'chat' | 'selection' | 'note' | 'tasks' | 'reminder' | 'journal' | 'translation'
+export interface ServiceProfile {
+  id: string
+  name: string
+  provider: ServiceProvider
+  enabled: boolean
+  baseUrl: string
+  model: string
+  timeoutMs: number
+  proxyUrl: string
+  region: string
+  accessId: string
+}
 export interface AppSettings {
   // General
   launchAtStartup: boolean
@@ -193,6 +207,9 @@ export interface AppSettings {
   includeClipboardInGlobalSearch: boolean
 
   // AI (non-secret metadata only; API key stored in secure store)
+  serviceConfigVersion: number
+  serviceProfiles: ServiceProfile[]
+  serviceScenes: Record<ServiceScene, string>
   aiBaseUrl: string
   aiModel: string
   aiTimeoutMs: number

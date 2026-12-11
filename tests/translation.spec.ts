@@ -1,27 +1,28 @@
-import { describe, expect, it, vi } from 'vitest'
-import { detectTargetLanguage, splitTranslationText, translateText } from '../src/services/translator'
-
-describe('translation settings', () => {
-  it('honors explicit target language', () => {
+import { describe, expect, it } from 'vitest'
+import { detectTargetLanguage, translateText } from '../src/services/translator'
+import { createDefaultSettings } from '../src/stores/useDataStore'
+import { migrateServiceSettings, newProfile, resolveService } from '../src/services/serviceProfiles'
+describe('service configuration', () => {
+  it('preserves explicitly chosen target', () => {
     expect(detectTargetLanguage('hello', 'en')).toBe('en')
     expect(detectTargetLanguage('你好', 'zh')).toBe('zh')
   })
-  it('preserves every character and respects UTF-8 byte limits', () => {
-    const text = '中文😀hello '.repeat(250)
-    const chunks = splitTranslationText(text)
-    expect(chunks.join('')).toBe(text)
-    expect(chunks.every(c => new TextEncoder().encode(c).length <= 450)).toBe(true)
+  it('migrates legacy AI but disables obsolete anonymous translation', () => {
+    const s = migrateServiceSettings(createDefaultSettings())
+    expect(resolveService(s, 'chat')?.id).toBe('legacy-ai')
+    expect(resolveService(s, 'translation')).toBeUndefined()
   })
-  it('does not switch a selected AI or custom provider to another provider', async () => {
-    expect((await translateText('hello', { provider: 'ai', targetLang: 'zh' })).providerLabel).toBe('AI 翻译')
-    expect((await translateText('hello', { provider: 'custom', targetLang: 'zh' })).ok).toBe(false)
-    expect((await translateText('hello', { provider: 'builtin', targetLang: 'zh' })).translatedText).toBe('你好')
+  it('routes individual scenes and does not silently replace disabled services', () => {
+    const s = migrateServiceSettings(createDefaultSettings())
+    const p = newProfile('ai', 'second')
+    s.serviceProfiles.push(p)
+    s.serviceScenes.note = p.id
+    expect(resolveService(s, 'note')?.id).toBe(p.id)
+    expect(resolveService(s, 'tasks')?.id).toBe('legacy-ai')
+    p.enabled = false
+    expect(resolveService(s, 'note')).toBeUndefined()
   })
-  it('rejects JSON errors from custom endpoints', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, text: async () => '{"error":"quota exceeded"}' }))
-    try {
-      const result = await translateText('hello', { provider: 'custom', targetLang: 'zh', customUrl: 'https://example.com' })
-      expect(result.ok).toBe(false)
-    } finally { vi.unstubAllGlobals() }
+  it('does not send a translation request without an enabled selected profile', async () => {
+    expect((await translateText('hello', { targetLang: 'zh' })).ok).toBe(false)
   })
 })

@@ -34,6 +34,8 @@ import { nativeBridge } from '@/services/bridge'
 
 const TRASH_RETENTION_DAYS = 30
 
+import { emptyScenes, migrateServiceSettings } from '@/services/serviceProfiles'
+
 export function createDefaultSettings(): AppSettings {
   return {
     launchAtStartup: false,
@@ -58,6 +60,9 @@ export function createDefaultSettings(): AppSettings {
     clipboardAutoClearDays: null,
     clipboardExcludedApps: ['KeePass', '1Password', 'Bitwarden'],
     includeClipboardInGlobalSearch: false,
+    serviceConfigVersion: 0,
+    serviceProfiles: [],
+    serviceScenes: emptyScenes(),
     aiBaseUrl: 'https://api.openai.com/v1',
     aiModel: 'gpt-4o-mini',
     aiTimeoutMs: 30000,
@@ -190,6 +195,7 @@ export const useDataStore = defineStore('data', () => {
       }
       const separateSettings = await nativeBridge.loadStateBlob<Partial<AppSettings>>('settings_v1')
       if (separateSettings) settings.value = { ...settings.value, ...separateSettings }
+      settings.value = migrateServiceSettings(settings.value)
       purgeExpiredTrash()
       checkOverdueReminders()
       hasAiKey.value = await nativeBridge.hasAiApiKey()
@@ -1376,6 +1382,7 @@ export const useDataStore = defineStore('data', () => {
         ...createDefaultSettings(),
         ...payload.settings,
       }
+      settings.value = migrateServiceSettings(settings.value)
       applyThemeAndDensity()
     }
     schedulePersist()

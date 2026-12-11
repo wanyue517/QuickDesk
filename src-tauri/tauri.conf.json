@@ -1,12 +1,12 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "QuickDesk",
-  "version": "0.1.29",
+  "version": "0.1.30",
   "identifier": "com.quickdesk.app",
   "build": {
-    "beforeDevCommand": "pnpm dev",
+    "beforeDevCommand": "pnpm icons && pnpm dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "pnpm build",
+    "beforeBuildCommand": "pnpm icons && pnpm build",
     "frontendDist": "../dist"
   },
   "app": {

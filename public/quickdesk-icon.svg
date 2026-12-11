@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="base" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop offset="0" stop-color="#16c9ed"/>
+      <stop offset=".48" stop-color="#2265ed"/>
+      <stop offset=".78" stop-color="#4937df"/>
+      <stop offset="1" stop-color="#a65af4"/>
+    </linearGradient>
+    <linearGradient id="back" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#b5f5ff"/>
+      <stop offset="1" stop-color="#50a8f7"/>
+    </linearGradient>
+    <linearGradient id="front" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#dfdafa"/>
+    </linearGradient>
+    <linearGradient id="bolt" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#2d91f7"/>
+      <stop offset="1" stop-color="#6953ed"/>
+    </linearGradient>
+    <clipPath id="bounds"><rect x="12" y="12" width="488" height="488" rx="112"/></clipPath>
+  </defs>
+  <rect x="12" y="12" width="488" height="488" rx="112" fill="url(#base)"/>
+  <g clip-path="url(#bounds)">
+    <path d="M-20 383C123 142 308 270 526 73V530H-20Z" fill="#1946db" opacity=".23"/>
+    <path d="M0 480C184 453 306 338 512 382V512H0Z" fill="#a05afa" opacity=".22"/>
+  </g>
+  <g transform="rotate(-13 256 256)">
+    <rect x="89" y="113" width="270" height="220" rx="55" fill="#1538ad" opacity=".18" transform="translate(5 10)"/>
+    <rect x="89" y="113" width="270" height="220" rx="55" fill="url(#back)" stroke="#c1f7ff" stroke-width="2.5"/>
+    <rect x="143" y="183" width="284" height="224" rx="53" fill="#1d279c" opacity=".24" transform="translate(6 11)"/>
+    <rect x="143" y="183" width="284" height="224" rx="53" fill="url(#front)" stroke="#fff" stroke-width="2.5"/>
+  </g>
+  <path d="M302 204Q309 195 313 205L302 269Q301 276 309 275L347 270Q356 269 352 278L267 372Q259 382 255 371L265 311Q266 304 258 305L221 310Q210 312 215 302Z" fill="url(#bolt)" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>
+  <rect x="13.5" y="13.5" width="485" height="485" rx="110.5" fill="none" stroke="#fff" stroke-opacity=".18" stroke-width="3"/>
+</svg>

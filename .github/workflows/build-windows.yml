@@ -40,6 +40,9 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Generate application icons
+        run: pnpm icons
+
       - name: Run unit tests
         run: pnpm test
 

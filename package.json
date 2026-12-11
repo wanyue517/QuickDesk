@@ -1,7 +1,7 @@
 {
   "name": "quickdesk",
   "private": true,
-  "version": "0.1.29",
+  "version": "0.1.30",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
+    "icons": "tauri icon public/quickdesk-icon.svg --output src-tauri/icons",
     "tauri": "tauri"
   },
   "dependencies": {

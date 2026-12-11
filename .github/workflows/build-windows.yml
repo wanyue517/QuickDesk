@@ -43,6 +43,9 @@ jobs:
       - name: Run unit tests
         run: pnpm test
 
+      - name: Test Rust selection geometry
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib expanded_panel_is_not_clipped_by_selection_gap
+
       - name: Resolve release version
         id: release
         shell: pwsh

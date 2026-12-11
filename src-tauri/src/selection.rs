@@ -424,9 +424,7 @@ mod win_impl {
         }
     }
 
-    fn position_toolbar(
-        win: &WebviewWindow, placement: Placement, logical_w: f64, logical_h: f64, show: bool,
-    ) -> Result<(), String> {
+    fn toolbar_rect(placement: Placement, logical_w: f64, logical_h: f64) -> (i32, i32, i32, i32) {
         let Placement { anchor, above, work, scale } = placement;
         let gap = (2.0 * scale).round() as i32;
         let w = ((logical_w * scale).round() as i32).clamp(1, work.right - work.left);
@@ -440,6 +438,13 @@ mod win_impl {
             anchor.bottom_y.max(work.top) + gap
         }.clamp(work.top, work.bottom - h);
 
+        (x, y, w, h)
+    }
+
+    fn position_toolbar(
+        win: &WebviewWindow, placement: Placement, logical_w: f64, logical_h: f64, show: bool,
+    ) -> Result<(), String> {
+        let (x, y, w, h) = toolbar_rect(placement, logical_w, logical_h);
         let hwnd = win.hwnd().map_err(|err| err.to_string())?;
         let flags = SWP_NOACTIVATE | if show { SWP_SHOWWINDOW } else { SWP_NOZORDER };
         if unsafe { SetWindowPos(hwnd.0, HWND_TOPMOST, x, y, w, h, flags) } == 0 {
@@ -517,9 +522,8 @@ mod win_impl {
                     });
                 }
                 HookSignal::Capture { start, end, foreground, generation } => {
-                    if point_in_toolbar(&win, start) {
-                        continue;
-                    }
+                    // The hook already excludes clicks inside the visible toolbar.
+                    // Do not hit-test again after it may have moved or been hidden.
                     // The low-level hook runs before the source receives mouse-up.
                     let mut selection = None;
                     for delay in [15, 30, 55, 90] {
@@ -605,4 +609,25 @@ mod win_impl {
             while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {}
         });
     }
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        fn placement(above: bool, top: i32, bottom: i32, scale: f64) -> Placement {
+            Placement {
+                anchor: SelectionAnchor { center_x: 100, top_y: top, bottom_y: bottom },
+                above,
+                work: RECT { left: 0, top: 0, right: 1920, bottom: 1040 },
+                scale,
+            }
+        }
+        #[test]
+        fn expanded_panel_is_not_clipped_by_selection_gap() {
+            for p in [placement(true, 48, 1020, 1.0), placement(false, 20, 1010, 1.0), placement(true, 50, 1000, 1.5)] {
+                let (x, y, w, h) = toolbar_rect(p, 372.0, 240.0);
+                assert_eq!(h, (240.0 * p.scale).round() as i32);
+                assert!(x >= 0 && y >= 0 && x + w <= 1920 && y + h <= 1040);
+            }
+        }
+    }
+
 }

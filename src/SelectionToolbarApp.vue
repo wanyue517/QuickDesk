@@ -35,7 +35,7 @@ let unlistenSettings: (() => void) | null = null
 let settingsRevision = 0
 let translationRun = 0
 let resizeObserver: ResizeObserver | null = null
-let resizeFrame = 0
+let resizeScheduled = false
 let resizeBusy = false
 let resizeDirty = false
 let lastSize = ''
@@ -52,9 +52,11 @@ const reminderPresets = computed(() => {
 function queueWindowResize() {
   if (!isTauriRuntime()) return
   resizeDirty = true
-  if (resizeBusy || resizeFrame) return
-  resizeFrame = requestAnimationFrame(() => {
-    resizeFrame = 0
+  if (resizeBusy || resizeScheduled) return
+  resizeScheduled = true
+  // Hidden WebViews can suspend animation frames; nextTick still runs.
+  void nextTick(() => {
+    resizeScheduled = false
     void syncWindowToContent()
   })
 }
@@ -224,7 +226,7 @@ onBeforeUnmount(() => {
   unlistenCapture?.()
   unlistenSettings?.()
   resizeObserver?.disconnect()
-  if (resizeFrame) cancelAnimationFrame(resizeFrame)
+
 })
 </script>
 
@@ -232,10 +234,10 @@ onBeforeUnmount(() => {
   <div class="w-full h-full p-0.5 bg-transparent select-none overflow-auto">
     <div
       ref="cardRef"
-      class="w-max min-w-[344px] rounded-[12px] bg-popover text-popover-foreground border border-border shadow-md overflow-hidden"
+      class="w-max rounded-[12px] bg-popover text-popover-foreground border border-border shadow-md overflow-hidden"
       :class="[
         toolbarAbove ? 'flex flex-col-reverse' : 'flex flex-col',
-        panelMode !== 'bar' ? 'min-w-[368px]' : '',
+        panelMode !== 'bar' ? 'min-w-[368px]' : 'min-w-[344px]',
       ]"
     >
       <!-- Primary Compact Action Pill Bar (no dead gap before close button) -->

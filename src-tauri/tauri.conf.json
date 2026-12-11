@@ -29,7 +29,7 @@
         "title": "QuickDesk Selection",
         "url": "index.html?mode=selection-toolbar",
         "width": 348,
-        "height": 54,
+        "height": 46,
         "resizable": false,
         "decorations": false,
         "transparent": true,
@@ -37,6 +37,8 @@
         "skipTaskbar": true,
         "shadow": false,
         "focus": false,
+        "focusable": false,
+        "dragDropEnabled": false,
         "visible": false
       }
     ],

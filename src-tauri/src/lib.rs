@@ -283,9 +283,7 @@ fn resize_selection_toolbar(app: AppHandle, width: f64, height: f64) -> Result<(
 
 #[tauri::command]
 fn hide_selection_toolbar(app: AppHandle) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window("selection-toolbar") {
-        let _ = win.hide();
-    }
+    selection::hide_toolbar(&app);
     Ok(())
 }
 
@@ -305,9 +303,7 @@ fn dispatch_selection_action(
     fire_at_utc: Option<String>,
     show_main: bool,
 ) -> Result<(), String> {
-    if let Some(tb) = app.get_webview_window("selection-toolbar") {
-        let _ = tb.hide();
-    }
+    selection::hide_toolbar(&app);
     if show_main {
         if let Some(main_win) = app.get_webview_window("main") {
             let _ = main_win.show();
@@ -467,7 +463,7 @@ pub fn run() {
 
             let cb_guard = ClipboardGuard::new();
             cb_guard.spawn_watcher(app.handle().clone());
-            selection::spawn_global_selection_watcher(app.handle().clone(), cb_guard.clone());
+            selection::spawn_global_selection_watcher(app.handle().clone());
             app.manage(cb_guard);
             app.manage(SelectionWatcherState::new(true));
 

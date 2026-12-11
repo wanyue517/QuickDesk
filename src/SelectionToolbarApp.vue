@@ -22,6 +22,7 @@ const cardRef = ref<HTMLElement | null>(null)
 const capturedText = ref('')
 const panelMode = ref<'bar' | 'reminder' | 'translate'>('bar')
 const visibleAnim = ref(false)
+const toolbarAbove = ref(true)
 const translating = ref(false)
 const translatedText = ref('')
 const translateMeta = ref('')
@@ -45,9 +46,12 @@ async function syncWindowToContent() {
   await nextTick()
   const el = cardRef.value
   if (!el) return
-  const rect = el.getBoundingClientRect()
-  const targetW = panelMode.value === 'translate' ? 372 : Math.max(332, Math.ceil(rect.width) + 4)
-  const targetH = Math.max(44, Math.ceil(rect.height) + 4)
+  const targetW = panelMode.value === 'translate' ? 372 : Math.max(332, el.offsetWidth + 4)
+  const contentHeight = Array.from(el.children).reduce((height, child) => {
+    const section = child as HTMLElement
+    return height + Math.max(section.offsetHeight, section.scrollHeight + section.offsetHeight - section.clientHeight)
+  }, 0)
+  const targetH = Math.max(46, contentHeight + 6)
   try {
     const { invoke } = await import('@tauri-apps/api/core')
     await invoke('resize_selection_toolbar', { width: targetW, height: targetH })
@@ -165,13 +169,13 @@ onMounted(async () => {
 
   if (isTauriRuntime()) {
     const { listen } = await import('@tauri-apps/api/event')
-    unlistenCapture = await listen<{ text: string }>('quickdesk://selection-captured', async (ev) => {
+    unlistenCapture = await listen<{ text: string; above: boolean }>('quickdesk://selection-captured', (ev) => {
       capturedText.value = ev.payload.text
+      toolbarAbove.value = ev.payload.above
       panelMode.value = 'bar'
       translatedText.value = ''
       translateError.value = null
       visibleAnim.value = false
-      await dataStore.initialize()
       requestAnimationFrame(() => {
         visibleAnim.value = true
         void syncWindowToContent()
@@ -193,14 +197,15 @@ onBeforeUnmount(() => {
   <div class="w-full h-full p-0.5 flex flex-col items-start bg-transparent select-none overflow-hidden">
     <div
       ref="cardRef"
-      class="rounded-[12px] bg-popover text-popover-foreground border border-border shadow-md overflow-hidden transition-all duration-100 ease-out"
+      class="max-h-full rounded-[12px] bg-popover text-popover-foreground border border-border shadow-md overflow-hidden transition-all duration-100 ease-out"
       :class="[
+        toolbarAbove ? 'flex flex-col-reverse' : 'flex flex-col',
         panelMode === 'translate' ? 'w-[368px]' : 'w-fit',
         visibleAnim ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-1 scale-[0.98]',
       ]"
     >
       <!-- Primary Compact Action Pill Bar (no dead gap before close button) -->
-      <div class="h-10 px-1.5 flex items-center gap-0.5">
+      <div class="h-10 shrink-0 px-1.5 flex items-center gap-0.5" @mousedown.prevent>
         <button
           type="button"
           class="h-8 px-2.5 rounded-[var(--radius)] inline-flex items-center gap-1.5 text-[13px] font-medium text-foreground hover:bg-muted whitespace-nowrap cursor-pointer transition-colors"
@@ -264,7 +269,8 @@ onBeforeUnmount(() => {
       <Transition name="qd-expand">
         <div
           v-if="panelMode === 'reminder'"
-          class="px-2 py-2 border-t border-border bg-popover flex items-center gap-1.5 flex-wrap"
+          class="min-h-0 overflow-y-auto px-2 py-2 border-border bg-popover flex items-center gap-1.5 flex-wrap"
+          :class="toolbarAbove ? 'border-b' : 'border-t'"
         >
           <button
             v-for="p in reminderPresets"
@@ -282,7 +288,8 @@ onBeforeUnmount(() => {
       <Transition name="qd-expand">
         <div
           v-if="panelMode === 'translate'"
-          class="px-3 py-2.5 border-t border-border bg-popover space-y-2"
+          class="min-h-0 overflow-y-auto px-3 py-2.5 border-border bg-popover space-y-2"
+          :class="toolbarAbove ? 'border-b' : 'border-t'"
         >
           <div v-if="translating" class="py-2 flex items-center gap-2 text-[13px] text-muted-foreground">
             <Loader2 class="w-4 h-4 animate-spin text-primary shrink-0" />

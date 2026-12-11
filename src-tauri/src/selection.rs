@@ -1,4 +1,3 @@
-use crate::clipboard::ClipboardGuard;
 use serde::Serialize;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -10,8 +9,7 @@ use tauri::AppHandle;
 #[serde(rename_all = "camelCase")]
 pub struct GlobalSelectionPayload {
     pub text: String,
-    pub x: i32,
-    pub y: i32,
+    pub above: bool,
 }
 
 pub struct SelectionWatcherState {
@@ -34,21 +32,23 @@ impl SelectionWatcherState {
     }
 }
 
-pub fn spawn_global_selection_watcher(app: AppHandle, cb_guard: ClipboardGuard) {
+pub fn spawn_global_selection_watcher(app: AppHandle) {
     #[cfg(windows)]
-    win_impl::spawn(app, cb_guard);
+    win_impl::spawn(app);
     #[cfg(not(windows))]
-    {
-        let _ = (app, cb_guard);
-    }
+    let _ = app;
 }
 
-/// Resize the selection toolbar and re-clamp its position to stay completely inside the active monitor's work area.
+pub fn hide_toolbar(app: &AppHandle) {
+    #[cfg(windows)]
+    win_impl::hide_toolbar(app);
+    #[cfg(not(windows))]
+    let _ = app;
+}
+
 pub fn resize_and_reposition_toolbar(app: &AppHandle, logical_w: f64, logical_h: f64) -> Result<(), String> {
     #[cfg(windows)]
-    {
-        win_impl::resize_and_reposition(app, logical_w, logical_h)
-    }
+    return win_impl::resize_and_reposition(app, logical_w, logical_h);
     #[cfg(not(windows))]
     {
         let _ = (app, logical_w, logical_h);
@@ -59,26 +59,43 @@ pub fn resize_and_reposition_toolbar(app: &AppHandle, logical_w: f64, logical_h:
 #[cfg(windows)]
 mod win_impl {
     use super::GlobalSelectionPayload;
-    use crate::clipboard::ClipboardGuard;
-    use arboard::Clipboard;
     use std::sync::{
         atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering},
         mpsc, Mutex, OnceLock,
     };
     use std::thread;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
-    use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition};
-    use windows_sys::Win32::Foundation::{LPARAM, LRESULT, POINT, RECT, WPARAM};
+    use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+    use windows::Win32::Foundation::POINT as AutomationPoint;
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+        SAFEARRAY,
+    };
+    use windows::Win32::System::Ole::{
+        SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetDim, SafeArrayGetLBound,
+        SafeArrayGetUBound, SafeArrayGetVartype, SafeArrayUnaccessData,
+    };
+    use windows::Win32::System::Variant::VT_R8;
+    use windows::Win32::UI::Accessibility::{
+        CUIAutomation8, IUIAutomation2, IUIAutomationTextPattern, IUIAutomationTextRange,
+        UIA_TextPatternId,
+    };
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_CONTROL,
-    };
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, GetMessageW, SetWindowsHookExW, MSG, MSLLHOOKSTRUCT, WH_MOUSE_LL,
-        WM_LBUTTONDOWN, WM_LBUTTONUP,
+        CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowRect, IsWindowVisible,
+        SetWindowPos, SetWindowsHookExW, HWND_TOPMOST, MA_NOACTIVATE, MSG, MSLLHOOKSTRUCT,
+        SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+        WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEWHEEL,
+        WM_MOUSEACTIVATE, WM_MOUSEHWHEEL, WM_RBUTTONDOWN, WM_SYSKEYDOWN,
     };
+
+    const BAR_WIDTH: f64 = 348.0;
+    const BAR_HEIGHT: f64 = 46.0;
+    const MAX_TEXT_BYTES: usize = 8000;
 
     #[derive(Clone, Copy)]
     struct SelectionAnchor {
@@ -87,24 +104,35 @@ mod win_impl {
         bottom_y: i32,
     }
 
+    #[derive(Clone, Copy)]
+    struct Placement {
+        anchor: SelectionAnchor,
+        above: bool,
+        work: RECT,
+        scale: f64,
+    }
+
     enum HookSignal {
-        Capture(SelectionAnchor, i32, i32),
-        Hide(i32, i32),
+        Capture { start: (i32, i32), end: (i32, i32), foreground: isize, generation: u64 },
+        Dismiss { point: Option<(i32, i32)>, generation: u64 },
     }
 
     static HOOK_TX: OnceLock<mpsc::Sender<HookSignal>> = OnceLock::new();
-    static LAST_ANCHOR: OnceLock<Mutex<Option<SelectionAnchor>>> = OnceLock::new();
+    static PLACEMENT: Mutex<Option<Placement>> = Mutex::new(None);
     static HOOK_ENABLED: AtomicBool = AtomicBool::new(true);
+    static ACTIVE: AtomicBool = AtomicBool::new(false);
+    static INPUT_GENERATION: AtomicU64 = AtomicU64::new(0);
     static DOWN_POS: AtomicI64 = AtomicI64::new(0);
+    static LEFT_DOWN: AtomicBool = AtomicBool::new(false);
     static LAST_UP_MS: AtomicU64 = AtomicU64::new(0);
     static LAST_UP_POS: AtomicI64 = AtomicI64::new(0);
 
     pub fn set_enabled(val: bool) {
         HOOK_ENABLED.store(val, Ordering::SeqCst);
-    }
-
-    fn anchor_store() -> &'static Mutex<Option<SelectionAnchor>> {
-        LAST_ANCHOR.get_or_init(|| Mutex::new(None))
+        if !val {
+            LEFT_DOWN.store(false, Ordering::Relaxed);
+            dismiss(None);
+        }
     }
 
     fn pack_point(x: i32, y: i32) -> i64 {
@@ -112,306 +140,362 @@ mod win_impl {
     }
 
     fn unpack_point(packed: i64) -> (i32, i32) {
-        ((packed >> 32) as i32, (packed & 0xFFFF_FFFF) as i32)
+        ((packed >> 32) as i32, packed as i32)
     }
 
-    fn now_ms() -> u64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0)
+    fn distance(a: (i32, i32), b: (i32, i32)) -> i32 {
+        (a.0 - b.0).abs().max((a.1 - b.1).abs())
     }
 
-    fn is_point_in_toolbar(app: &AppHandle, x: i32, y: i32) -> bool {
-        let Some(win) = app.get_webview_window("selection-toolbar") else {
-            return false;
-        };
-        if !win.is_visible().unwrap_or(false) {
-            return false;
-        }
-        let Ok(pos) = win.outer_position() else {
-            return false;
-        };
-        let Ok(size) = win.outer_size() else {
-            return false;
-        };
-        x >= pos.x
-            && x <= pos.x + size.width as i32
-            && y >= pos.y
-            && y <= pos.y + size.height as i32
-    }
-
-    /// Query the exact physical work area (excluding taskbar) of the monitor containing `(x, y)`.
-    fn get_monitor_work_area(x: i32, y: i32) -> RECT {
-        unsafe {
-            let pt = POINT { x, y };
-            let hmon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
-            let mut info: MONITORINFO = std::mem::zeroed();
-            info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-            if !hmon.is_null() && GetMonitorInfoW(hmon, &mut info) != 0 {
-                return info.rcWork;
+    fn dismiss(point: Option<(i32, i32)>) {
+        let generation = INPUT_GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
+        if ACTIVE.load(Ordering::Relaxed) {
+            if let Some(tx) = HOOK_TX.get() {
+                let _ = tx.send(HookSignal::Dismiss { point, generation });
             }
         }
-        RECT {
-            left: 0,
-            top: 0,
-            right: 1920,
-            bottom: 1040,
-        }
     }
 
-    /// Find scale factor for the monitor containing `(x, y)` (falls back to window's scale_factor).
-    fn get_scale_factor_at(app: &AppHandle, x: i32, y: i32, fallback: f64) -> f64 {
-        if let Ok(monitors) = app.available_monitors() {
-            for m in monitors {
-                let pos = m.position();
-                let size = m.size();
-                if x >= pos.x
-                    && x < pos.x + size.width as i32
-                    && y >= pos.y
-                    && y < pos.y + size.height as i32
-                {
-                    return m.scale_factor();
-                }
-            }
-        }
-        fallback
-    }
-
-    /// Compute clamped physical `(pos_x, pos_y)` right above the selected text,
-    /// flipping below if near the top edge and clamping horizontally/vertically to monitor work area.
-    fn compute_clamped_position(
-        app: &AppHandle,
-        anchor: SelectionAnchor,
-        logical_w: f64,
-        logical_h: f64,
-        fallback_scale: f64,
-    ) -> (i32, i32) {
-        let work = get_monitor_work_area(anchor.center_x, anchor.top_y);
-        let scale = get_scale_factor_at(app, anchor.center_x, anchor.top_y, fallback_scale);
-
-        let tb_w = (logical_w * scale).round() as i32;
-        let tb_h = (logical_h * scale).round() as i32;
-        let margin = (8.0 * scale).round() as i32;
-        let gap_above = (14.0 * scale).round() as i32;
-        let gap_below = (22.0 * scale).round() as i32;
-
-        // Center horizontally over the selection, clamped within monitor left/right edges
-        let min_x = work.left + margin;
-        let max_x = (work.right - tb_w - margin).max(min_x);
-        let pos_x = (anchor.center_x - tb_w / 2).clamp(min_x, max_x);
-
-        // Prefer placing directly above the top of the selection; flip below if top edge is too close
-        let above_y = anchor.top_y - tb_h - gap_above;
-        let min_y = work.top + margin;
-        let max_y = (work.bottom - tb_h - margin).max(min_y);
-
-        let pos_y = if above_y >= min_y {
-            above_y.clamp(min_y, max_y)
-        } else {
-            let below_y = anchor.bottom_y + gap_below;
-            below_y.clamp(min_y, max_y)
-        };
-
-        (pos_x, pos_y)
-    }
-
-    /// Resize the toolbar while keeping its top-left pill bar anchored in place
-    /// (expands downward cleanly; only shifts up/left if it would overflow monitor work area).
-    pub fn resize_and_reposition(app: &AppHandle, logical_w: f64, logical_h: f64) -> Result<(), String> {
-        let Some(win) = app.get_webview_window("selection-toolbar") else {
-            return Ok(());
-        };
-        let scale = win.scale_factor().unwrap_or(1.0);
-        let current_pos = win.outer_position().ok();
-
-        win.set_size(LogicalSize::new(logical_w, logical_h))
-            .map_err(|e| e.to_string())?;
-
-        if let Some(pos) = current_pos {
-            let work = get_monitor_work_area(pos.x, pos.y);
-            let tb_w = (logical_w * scale).round() as i32;
-            let tb_h = (logical_h * scale).round() as i32;
-            let margin = (8.0 * scale).round() as i32;
-
-            let min_x = work.left + margin;
-            let max_x = (work.right - tb_w - margin).max(min_x);
-            let min_y = work.top + margin;
-            let max_y = (work.bottom - tb_h - margin).max(min_y);
-
-            let clamped_x = pos.x.clamp(min_x, max_x);
-            let clamped_y = pos.y.clamp(min_y, max_y);
-
-            if clamped_x != pos.x || clamped_y != pos.y {
-                let _ = win.set_position(PhysicalPosition::new(clamped_x, clamped_y));
-            }
-        }
-        Ok(())
-    }
-
-    unsafe extern "system" fn mouse_hook_proc(
-        n_code: i32,
-        w_param: WPARAM,
-        l_param: LPARAM,
-    ) -> LRESULT {
+    unsafe extern "system" fn mouse_hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARAM) -> LRESULT {
         if n_code >= 0 && HOOK_ENABLED.load(Ordering::Relaxed) {
             let info = &*(l_param as *const MSLLHOOKSTRUCT);
-            let x = info.pt.x;
-            let y = info.pt.y;
-
-            if w_param == WM_LBUTTONDOWN as WPARAM {
-                DOWN_POS.store(pack_point(x, y), Ordering::Relaxed);
-            } else if w_param == WM_LBUTTONUP as WPARAM {
-                let (dx0, dy0) = unpack_point(DOWN_POS.load(Ordering::Relaxed));
-                let drag_dist = (x - dx0).abs().max((y - dy0).abs());
-
-                let now = now_ms();
-                let prev_ms = LAST_UP_MS.swap(now, Ordering::Relaxed);
-                let (lx, ly) = unpack_point(LAST_UP_POS.swap(pack_point(x, y), Ordering::Relaxed));
-                let is_dbl_click =
-                    now.saturating_sub(prev_ms) <= 420 && (x - lx).abs() <= 6 && (y - ly).abs() <= 6;
-
-                if let Some(tx) = HOOK_TX.get() {
-                    if drag_dist >= 10 {
-                        let anchor = SelectionAnchor {
-                            center_x: (dx0 + x) / 2,
-                            top_y: dy0.min(y),
-                            bottom_y: dy0.max(y),
-                        };
-                        let _ = tx.send(HookSignal::Capture(anchor, x, y));
-                    } else if is_dbl_click {
-                        let anchor = SelectionAnchor {
-                            center_x: x,
-                            top_y: y,
-                            bottom_y: y,
-                        };
-                        let _ = tx.send(HookSignal::Capture(anchor, x, y));
-                    } else {
-                        let _ = tx.send(HookSignal::Hide(x, y));
+            let point = (info.pt.x, info.pt.y);
+            match w_param as u32 {
+                WM_LBUTTONDOWN => {
+                    dismiss(Some(point));
+                    DOWN_POS.store(pack_point(point.0, point.1), Ordering::Relaxed);
+                    LEFT_DOWN.store(true, Ordering::Relaxed);
+                }
+                WM_LBUTTONUP if LEFT_DOWN.swap(false, Ordering::Relaxed) => {
+                    let start = unpack_point(DOWN_POS.load(Ordering::Relaxed));
+                    let now = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map_or(0, |d| d.as_millis() as u64);
+                    let previous = LAST_UP_MS.swap(now, Ordering::Relaxed);
+                    let last_point = unpack_point(LAST_UP_POS.swap(
+                        pack_point(point.0, point.1), Ordering::Relaxed,
+                    ));
+                    let double_click = now.saturating_sub(previous) <= 420
+                        && distance(point, last_point) <= 6;
+                    if distance(start, point) >= 4 || double_click {
+                        if let Some(tx) = HOOK_TX.get() {
+                            ACTIVE.store(true, Ordering::Relaxed);
+                            let generation = INPUT_GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
+                            let _ = tx.send(HookSignal::Capture {
+                                start,
+                                end: point,
+                                foreground: GetForegroundWindow() as isize,
+                                generation,
+                            });
+                        }
                     }
                 }
+                WM_RBUTTONDOWN | WM_MOUSEWHEEL | WM_MOUSEHWHEEL => dismiss(Some(point)),
+                _ => {}
             }
         }
         CallNextHookEx(std::ptr::null_mut(), n_code, w_param, l_param)
     }
 
-    fn send_ctrl_c() {
-        let make_key = |vk: u16, up: bool| INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: vk,
-                    wScan: 0,
-                    dwFlags: if up { KEYEVENTF_KEYUP } else { 0 },
-                    time: 0,
-                    dwExtraInfo: 0,
-                },
-            },
-        };
-        let inputs = [
-            make_key(VK_CONTROL, false),
-            make_key(0x43, false),
-            make_key(0x43, true),
-            make_key(VK_CONTROL, true),
-        ];
+    unsafe extern "system" fn keyboard_hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARAM) -> LRESULT {
+        if n_code >= 0 && matches!(w_param as u32, WM_KEYDOWN | WM_SYSKEYDOWN) {
+            dismiss(None);
+        }
+        CallNextHookEx(std::ptr::null_mut(), n_code, w_param, l_param)
+    }
+
+    fn point_in_toolbar(win: &WebviewWindow, point: (i32, i32)) -> bool {
+        let Ok(hwnd) = win.hwnd() else { return false };
+        let mut rect = unsafe { std::mem::zeroed() };
         unsafe {
-            SendInput(
-                inputs.len() as u32,
-                inputs.as_ptr(),
-                std::mem::size_of::<INPUT>() as i32,
-            );
+            IsWindowVisible(hwnd.0) != 0 && GetWindowRect(hwnd.0, &mut rect) != 0
+                && point.0 >= rect.left && point.0 < rect.right
+                && point.1 >= rect.top && point.1 < rect.bottom
         }
     }
 
-    pub fn spawn(app: AppHandle, cb_guard: ClipboardGuard) {
-        let (tx, rx) = mpsc::channel::<HookSignal>();
+    unsafe extern "system" fn toolbar_subclass(
+        hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM, _: usize, _: usize,
+    ) -> LRESULT {
+        if message == WM_MOUSEACTIVATE {
+            // Keep the click for the WebView without activating its top-level window.
+            return MA_NOACTIVATE as LRESULT;
+        }
+        DefSubclassProc(hwnd, message, wparam, lparam)
+    }
+
+    struct BoundingRectangles(*mut SAFEARRAY);
+
+    impl Drop for BoundingRectangles {
+        fn drop(&mut self) {
+            unsafe { let _ = SafeArrayDestroy(self.0); }
+        }
+    }
+
+    unsafe fn text_anchor(range: &IUIAutomationTextRange, end: (i32, i32)) -> Option<SelectionAnchor> {
+        let array = range.GetBoundingRectangles().ok()?;
+        if array.is_null() {
+            return None;
+        }
+        let array = BoundingRectangles(array);
+        if SafeArrayGetDim(array.0) != 1 || SafeArrayGetVartype(array.0).ok()? != VT_R8 {
+            return None;
+        }
+        let count = SafeArrayGetUBound(array.0, 1).ok()? - SafeArrayGetLBound(array.0, 1).ok()? + 1;
+        if count <= 0 || count % 4 != 0 {
+            return None;
+        }
+        let mut data = std::ptr::null_mut();
+        SafeArrayAccessData(array.0, &mut data).ok()?;
+        let mut nearest = None;
+        let mut nearest_distance = i32::MAX;
+        let mut top_y = i32::MAX;
+        let mut bottom_y = i32::MIN;
+        for rect in std::slice::from_raw_parts(data.cast::<f64>(), count as usize).chunks_exact(4) {
+            if !rect.iter().all(|value| value.is_finite()) || rect[2] <= 0.0 || rect[3] <= 0.0 {
+                continue;
+            }
+            let left = rect[0].floor() as i32;
+            let right = (rect[0] + rect[2]).ceil() as i32;
+            let top = rect[1].floor() as i32;
+            let bottom = (rect[1] + rect[3]).ceil() as i32;
+            top_y = top_y.min(top);
+            bottom_y = bottom_y.max(bottom);
+            let delta = distance(end, (end.0.clamp(left, right), end.1.clamp(top, bottom)));
+            if delta < nearest_distance {
+                nearest_distance = delta;
+                nearest = Some((rect[0] + rect[2] / 2.0).round() as i32);
+            }
+        }
+        let _ = SafeArrayUnaccessData(array.0);
+        Some(SelectionAnchor { center_x: nearest?, top_y, bottom_y })
+    }
+
+    unsafe fn read_selection(
+        automation: &IUIAutomation2,
+        start: (i32, i32),
+        end: (i32, i32),
+    ) -> Option<(String, SelectionAnchor)> {
+        let walker = automation.RawViewWalker().ok()?;
+        let mut element = automation.ElementFromPoint(AutomationPoint { x: start.0, y: start.1 }).ok()?;
+        for _ in 0..12 {
+            if element.CurrentIsPassword().ok()?.as_bool() {
+                return None;
+            }
+            if let Ok(pattern) = element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) {
+                let ranges = pattern.GetSelection().ok()?;
+                let mut parts = Vec::new();
+                let mut bytes = 0;
+                let mut anchor: Option<SelectionAnchor> = None;
+                for i in 0..ranges.Length().ok()? {
+                    let range = ranges.GetElement(i).ok()?;
+                    let text = range.GetText((MAX_TEXT_BYTES + 1) as i32).ok()?.to_string();
+                    if text.trim().is_empty() {
+                        continue;
+                    }
+                    bytes += text.len() + usize::from(!parts.is_empty());
+                    if bytes > MAX_TEXT_BYTES {
+                        return None;
+                    }
+                    if let Some(bounds) = text_anchor(&range, end) {
+                        anchor = Some(match anchor {
+                            Some(old) => SelectionAnchor {
+                                center_x: old.center_x,
+                                top_y: old.top_y.min(bounds.top_y),
+                                bottom_y: old.bottom_y.max(bounds.bottom_y),
+                            },
+                            None => bounds,
+                        });
+                    }
+                    parts.push(text);
+                }
+                if !parts.is_empty() {
+                    return Some((parts.join("\n").trim().to_string(), anchor.unwrap_or(SelectionAnchor {
+                        center_x: (start.0 + end.0) / 2,
+                        top_y: start.1.min(end.1) - 10,
+                        bottom_y: start.1.max(end.1) + 10,
+                    })));
+                }
+                return None;
+            }
+            element = walker.GetParentElement(&element).ok()?;
+        }
+        None
+    }
+
+    fn placement_at(win: &WebviewWindow, anchor: SelectionAnchor) -> Option<Placement> {
+        let point = POINT { x: anchor.center_x, y: anchor.top_y };
+        let work = unsafe {
+            let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..std::mem::zeroed()
+            };
+            if GetMonitorInfoW(monitor, &mut info) == 0 {
+                return None;
+            }
+            info.rcWork
+        };
+        let scale = win.monitor_from_point(point.x as f64, point.y as f64)
+            .ok().flatten().map_or(1.0, |monitor| monitor.scale_factor());
+        let mut placement = Placement { anchor, work, scale, above: true };
+        if available_height(placement) < (BAR_HEIGHT * scale).round() as i32 {
+            placement.above = false;
+        }
+        (available_height(placement) >= (BAR_HEIGHT * scale).round() as i32).then_some(placement)
+    }
+
+    fn available_height(placement: Placement) -> i32 {
+        let gap = (2.0 * placement.scale).round() as i32;
+        if placement.above {
+            placement.anchor.top_y.min(placement.work.bottom) - gap - placement.work.top
+        } else {
+            placement.work.bottom - placement.anchor.bottom_y.max(placement.work.top) - gap
+        }
+    }
+
+    fn position_toolbar(
+        win: &WebviewWindow, placement: Placement, logical_w: f64, logical_h: f64, show: bool,
+    ) -> Result<(), String> {
+        let Placement { anchor, above, work, scale } = placement;
+        let gap = (2.0 * scale).round() as i32;
+        let w = ((logical_w * scale).round() as i32).clamp(1, work.right - work.left);
+        let h = ((logical_h * scale).round() as i32).clamp(1, available_height(placement));
+        let x = (anchor.center_x - w / 2).clamp(work.left, work.right - w);
+        let y = if above {
+            anchor.top_y.min(work.bottom) - gap - h
+        } else {
+            anchor.bottom_y.max(work.top) + gap
+        };
+
+        let hwnd = win.hwnd().map_err(|err| err.to_string())?;
+        let flags = SWP_NOACTIVATE | if show { SWP_SHOWWINDOW } else { SWP_NOZORDER };
+        if unsafe { SetWindowPos(hwnd.0, HWND_TOPMOST, x, y, w, h, flags) } == 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        Ok(())
+    }
+
+    pub fn resize_and_reposition(app: &AppHandle, logical_w: f64, logical_h: f64) -> Result<(), String> {
+        let placement = *PLACEMENT.lock().unwrap();
+        if let (Some(placement), Some(win)) = (placement, app.get_webview_window("selection-toolbar")) {
+            position_toolbar(&win, placement, logical_w, logical_h, false)?;
+        }
+        Ok(())
+    }
+
+    fn hide_window(win: &WebviewWindow) {
+        *PLACEMENT.lock().unwrap() = None;
+        if let Ok(hwnd) = win.hwnd() {
+            unsafe {
+                SetWindowPos(
+                    hwnd.0, std::ptr::null_mut(), 0, 0, 0, 0,
+                    SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+                );
+            }
+        }
+    }
+
+    pub fn hide_toolbar(app: &AppHandle) {
+        INPUT_GENERATION.fetch_add(1, Ordering::Relaxed);
+        ACTIVE.store(false, Ordering::Relaxed);
+        if let Some(win) = app.get_webview_window("selection-toolbar") {
+            hide_window(&win);
+        }
+    }
+
+    fn is_current(generation: u64, foreground: isize) -> bool {
+        HOOK_ENABLED.load(Ordering::Relaxed)
+            && INPUT_GENERATION.load(Ordering::Relaxed) == generation
+            && foreground != 0
+            && unsafe { GetForegroundWindow() as isize == foreground }
+    }
+
+    fn listen(app: AppHandle, rx: mpsc::Receiver<HookSignal>, automation: &IUIAutomation2) {
+        let Some(win) = app.get_webview_window("selection-toolbar") else { return };
+        while let Ok(signal) = rx.recv() {
+            match signal {
+                HookSignal::Dismiss { point, generation } => {
+                    if point.is_some_and(|point| point_in_toolbar(&win, point)) {
+                        continue;
+                    }
+                    let win = win.clone();
+                    let _ = app.run_on_main_thread(move || {
+                        if INPUT_GENERATION.load(Ordering::Relaxed) == generation {
+                            ACTIVE.store(false, Ordering::Relaxed);
+                        }
+                        hide_window(&win);
+                    });
+                }
+                HookSignal::Capture { start, end, foreground, generation } => {
+                    if point_in_toolbar(&win, start) {
+                        continue;
+                    }
+                    // The low-level hook runs before the source receives mouse-up.
+                    thread::sleep(Duration::from_millis(50));
+                    if !is_current(generation, foreground) {
+                        continue;
+                    }
+                    let selection = unsafe { read_selection(automation, start, end) };
+                    let win = win.clone();
+                    let _ = app.run_on_main_thread(move || {
+                        if !is_current(generation, foreground) {
+                            return;
+                        }
+                        let Some((text, placement)) = selection.and_then(|(text, anchor)| {
+                            placement_at(&win, anchor).map(|placement| (text, placement))
+                        }) else {
+                            ACTIVE.store(false, Ordering::Relaxed);
+                            hide_window(&win);
+                            return;
+                        };
+                        *PLACEMENT.lock().unwrap() = Some(placement);
+                        if position_toolbar(&win, placement, BAR_WIDTH, BAR_HEIGHT, true).is_ok() {
+                            let _ = win.emit("quickdesk://selection-captured", GlobalSelectionPayload {
+                                text,
+                                above: placement.above,
+                            });
+                        }
+                    });
+                }
+            }
+        }
+    }
+
+    pub fn spawn(app: AppHandle) {
+        let Some(win) = app.get_webview_window("selection-toolbar") else { return };
+        let Ok(hwnd) = win.hwnd() else { return };
+        // This runs on the window thread during Tauri setup.
+        if unsafe { SetWindowSubclass(hwnd.0, Some(toolbar_subclass), 1, 0) } == 0 {
+            return;
+        }
+
+        let (tx, rx) = mpsc::channel();
         let _ = HOOK_TX.set(tx);
 
         thread::spawn(move || unsafe {
-            let hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), std::ptr::null_mut(), 0);
-            if hook.is_null() {
+            if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() {
                 return;
             }
-            let mut msg: MSG = std::mem::zeroed();
-            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {}
+            if let Ok(automation) = CoCreateInstance::<_, IUIAutomation2>(
+                &CUIAutomation8, None, CLSCTX_INPROC_SERVER,
+            ) {
+                let _ = automation.SetConnectionTimeout(200);
+                let _ = automation.SetTransactionTimeout(200);
+                let _ = automation.SetAutoSetFocus(false);
+                listen(app, rx, &automation);
+            }
+            CoUninitialize();
         });
 
-        thread::spawn(move || {
-            const PROBE: &str = "__QD_SEL_PROBE__";
-
-            while let Ok(sig) = rx.recv() {
-                match sig {
-                    HookSignal::Hide(x, y) => {
-                        if is_point_in_toolbar(&app, x, y) {
-                            continue;
-                        }
-                        if let Some(win) = app.get_webview_window("selection-toolbar") {
-                            if win.is_visible().unwrap_or(false) {
-                                let _ = win.hide();
-                            }
-                        }
-                    }
-                    HookSignal::Capture(anchor, x, y) => {
-                        if !HOOK_ENABLED.load(Ordering::SeqCst) || is_point_in_toolbar(&app, x, y) {
-                            continue;
-                        }
-                        thread::sleep(Duration::from_millis(55));
-
-                        cb_guard.set_suppress(true);
-                        let old_clip = Clipboard::new().ok().and_then(|mut c| c.get_text().ok());
-                        if let Ok(mut c) = Clipboard::new() {
-                            let _ = c.set_text(PROBE.to_string());
-                        }
-
-                        send_ctrl_c();
-                        thread::sleep(Duration::from_millis(85));
-
-                        let captured = Clipboard::new().ok().and_then(|mut c| c.get_text().ok());
-
-                        if let Some(old) = old_clip {
-                            if let Ok(mut c) = Clipboard::new() {
-                                let _ = c.set_text(old);
-                            }
-                        }
-                        thread::sleep(Duration::from_millis(40));
-                        cb_guard.set_suppress(false);
-
-                        if let Some(text) = captured {
-                            let trimmed = text.trim();
-                            if !trimmed.is_empty() && trimmed != PROBE && trimmed.len() <= 8000 {
-                                if let Ok(mut guard) = anchor_store().lock() {
-                                    *guard = Some(anchor);
-                                }
-                                if let Some(win) = app.get_webview_window("selection-toolbar") {
-                                    let logical_w = 348.0;
-                                    let logical_h = 54.0;
-                                    let fallback_scale = win.scale_factor().unwrap_or(1.0);
-                                    let (pos_x, pos_y) = compute_clamped_position(
-                                        &app,
-                                        anchor,
-                                        logical_w,
-                                        logical_h,
-                                        fallback_scale,
-                                    );
-                                    let _ = win.set_size(LogicalSize::new(logical_w, logical_h));
-                                    let _ = win.set_position(PhysicalPosition::new(pos_x, pos_y));
-                                    let _ = win.emit(
-                                        "quickdesk://selection-captured",
-                                        GlobalSelectionPayload {
-                                            text: trimmed.to_string(),
-                                            x: anchor.center_x,
-                                            y: anchor.top_y,
-                                        },
-                                    );
-                                    let _ = win.show();
-                                    // Re-apply position after show to guarantee accuracy on mixed-DPI displays
-                                    let _ = win.set_position(PhysicalPosition::new(pos_x, pos_y));
-                                }
-                            }
-                        }
-                    }
-                }
+        thread::spawn(move || unsafe {
+            let mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), std::ptr::null_mut(), 0);
+            if mouse_hook.is_null() {
+                return;
             }
+            SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), std::ptr::null_mut(), 0);
+            let mut msg: MSG = std::mem::zeroed();
+            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {}
         });
     }
 }

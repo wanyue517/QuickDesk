@@ -590,6 +590,7 @@ function confirmRestore() {
               />
             </div>
 
+            <p v-if="['builtin', 'edge', 'youdao', 'mymemory', 'google'].includes(dataStore.settings.translationProvider)" class="text-[12px] text-muted-foreground">在线翻译会向对应服务发送选中的文本，免费接口可能限额或暂时不可用。</p>
             <div
               v-if="dataStore.settings.translationProvider === 'custom'"
               class="pt-2.5 border-t border-border/60 space-y-1.5"

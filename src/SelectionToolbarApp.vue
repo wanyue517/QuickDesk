@@ -59,7 +59,7 @@ async function syncWindowToContent() {
   const targetH = Math.max(46, contentHeight + 6)
   try {
     const { invoke } = await import('@tauri-apps/api/core')
-    if (captureId.value !== id || translationRun !== run) return
+    if (captureId.value !== id) return
     await invoke('resize_selection_toolbar', { width: targetW, height: targetH, captureId: id })
   } catch {
     // ignore
@@ -129,9 +129,9 @@ async function runTranslate() {
       model: dataStore.settings.aiModel,
       timeoutMs: dataStore.settings.aiTimeoutMs,
     },
-  })
+  }).catch((err: unknown) => ({ ok: false, translatedText: '', providerLabel: '', detectedDirection: '', error: err instanceof Error ? err.message : String(err) }))
 
-  if (captureId.value !== id) return
+  if (captureId.value !== id || translationRun !== run) return
   translating.value = false
   if (res.ok) {
     translatedText.value = res.translatedText

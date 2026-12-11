@@ -50,13 +50,15 @@ function publishSettings() {
   const settings = JSON.parse(JSON.stringify(dataStore.settings)) as AppSettings
   const revision = ++settingsRevision
   settingsQueue = settingsQueue.catch(() => {}).then(async () => {
+    await nativeBridge.saveStateBlob('settings_v1', settings)
     if (isTauriRuntime()) {
       const { emitTo } = await import('@tauri-apps/api/event')
-      await emitTo('selection-toolbar', 'quickdesk://settings-changed', { settings, revision })
       const { invoke } = await import('@tauri-apps/api/core')
-      await invoke('apply_live_window_settings', { autoHide: settings.autoHideOnBlur, centerOnShow: settings.windowPosition === 'center', selectionEnabled: settings.globalSelectionEnabled })
+      await Promise.all([
+        emitTo('selection-toolbar', 'quickdesk://settings-changed', { settings, revision }),
+        invoke('apply_live_window_settings', { autoHide: settings.autoHideOnBlur, centerOnShow: settings.windowPosition === 'center', selectionEnabled: settings.globalSelectionEnabled }),
+      ])
     }
-    await nativeBridge.saveStateBlob('settings_v1', settings)
   }).catch((err) => { console.error('QuickDesk settings sync failed', err); appStore.showToast('设置同步失败，请重试', { variant: 'destructive' }) })
 }
 

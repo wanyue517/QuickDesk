@@ -132,6 +132,7 @@ mod win_impl {
     static ACTIVE: AtomicBool = AtomicBool::new(false);
     static INPUT_GENERATION: AtomicU64 = AtomicU64::new(0);
     static DOWN_POS: AtomicI64 = AtomicI64::new(0);
+    static TOOLBAR_HWND: AtomicI64 = AtomicI64::new(0);
     static LEFT_DOWN: AtomicBool = AtomicBool::new(false);
     static LAST_UP_MS: AtomicU64 = AtomicU64::new(0);
     static LAST_UP_POS: AtomicI64 = AtomicI64::new(0);
@@ -165,12 +166,24 @@ mod win_impl {
         }
     }
 
+    fn inside_visible_toolbar(point: (i32, i32)) -> bool {
+        let hwnd = TOOLBAR_HWND.load(Ordering::Relaxed) as isize as HWND;
+        if hwnd.is_null() { return false; }
+        let mut rect: RECT = unsafe { std::mem::zeroed() };
+        (unsafe { IsWindowVisible(hwnd) != 0 && GetWindowRect(hwnd, &mut rect) != 0 })
+            && point.0 >= rect.left && point.0 < rect.right && point.1 >= rect.top && point.1 < rect.bottom
+    }
+
     unsafe extern "system" fn mouse_hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARAM) -> LRESULT {
         if n_code >= 0 && HOOK_ENABLED.load(Ordering::Relaxed) {
             let info = &*(l_param as *const MSLLHOOKSTRUCT);
             let point = (info.pt.x, info.pt.y);
             match w_param as u32 {
                 WM_LBUTTONDOWN => {
+                    if inside_visible_toolbar(point) {
+                        LEFT_DOWN.store(false, Ordering::Relaxed);
+                        return CallNextHookEx(std::ptr::null_mut(), n_code, w_param, l_param);
+                    }
                     dismiss(Some(point));
                     DOWN_POS.store(pack_point(point.0, point.1), Ordering::Relaxed);
                     LEFT_DOWN.store(true, Ordering::Relaxed);
@@ -199,7 +212,9 @@ mod win_impl {
                         }
                     }
                 }
-                WM_RBUTTONDOWN | WM_MOUSEWHEEL | WM_MOUSEHWHEEL => dismiss(Some(point)),
+                WM_RBUTTONDOWN | WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+                    if !inside_visible_toolbar(point) { dismiss(Some(point)); }
+                },
                 _ => {}
             }
         }
@@ -398,7 +413,7 @@ mod win_impl {
             }
             let hwnd = win.hwnd().map_err(|err| err.to_string())?;
             let show = unsafe { IsWindowVisible(hwnd.0) == 0 };
-            if !show || is_current(capture.id, capture.foreground) {
+            if is_current(capture.id, capture.foreground) {
                 position_toolbar(&win, capture.placement, logical_w, logical_h, show)?;
             }
         }
@@ -494,6 +509,7 @@ mod win_impl {
     pub fn spawn(app: AppHandle) {
         let Some(win) = app.get_webview_window("selection-toolbar") else { return };
         let Ok(hwnd) = win.hwnd() else { return };
+        TOOLBAR_HWND.store(hwnd.0 as isize as i64, Ordering::Relaxed);
         // This runs on the window thread during Tauri setup.
         if unsafe { SetWindowSubclass(hwnd.0, Some(toolbar_subclass), 1, 0) } == 0 {
             return;

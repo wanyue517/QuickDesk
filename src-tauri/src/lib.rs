@@ -404,10 +404,10 @@ fn register_global_shortcut(app: AppHandle, registered: State<RegisteredShortcut
             }
         })
         .map_err(|e| format!("快捷键 {accelerator} 注册失败（可能已被占用）：{e}"))?;
-    if let Some(old) = bindings.insert(id, accelerator.clone()) {
+    if let Some(old) = bindings.insert(id.clone(), accelerator.clone()) {
         if let Err(err) = app.global_shortcut().unregister(old.as_str()) {
             let _ = app.global_shortcut().unregister(accelerator.as_str());
-            if let Some((_, value)) = bindings.iter_mut().find(|(_, value)| **value == accelerator) { *value = old; }
+            bindings.insert(id, old);
             return Err(err.to_string());
         }
     }

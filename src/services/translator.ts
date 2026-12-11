@@ -202,7 +202,7 @@ export async function translateText(
         : `${endpoint}${endpoint.includes('?') ? '&' : '?'}text=${encodeURIComponent(clean)}&to=${target}`
       const raw = await httpGetText(url)
       let out = raw.trim()
-      if (/^[{[]/.test(out)) {
+      if (out.startsWith('{') || out.startsWith('[')) {
         const parsed = JSON.parse(out) as Record<string, unknown>
         const data = parsed.data as Record<string, unknown> | undefined
         const candidate = parsed.translatedText ?? parsed.result ?? (typeof parsed.data === 'string' ? parsed.data : data?.translatedText)

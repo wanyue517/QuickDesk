@@ -35,7 +35,7 @@ let pendingUpdateHandle: {
 
 let activeCheck: Promise<AvailableUpdateInfo | null> | null = null
 export function checkForAppUpdate(silent = false): Promise<AvailableUpdateInfo | null> {
-  if (updaterStatus.value === 'downloading' || updaterStatus.value === 'installing') return Promise.resolve(availableUpdate.value)
+  if (updaterStatus.value === 'downloading' || updaterStatus.value === 'installing') return Promise.resolve(null)
   if (activeCheck) return activeCheck
   activeCheck = performCheck(silent).finally(() => { activeCheck = null })
   return activeCheck

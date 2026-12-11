@@ -23,23 +23,6 @@
         "dragDropEnabled": false,
         "center": true,
         "visible": true
-      },
-      {
-        "label": "selection-toolbar",
-        "title": "QuickDesk Selection",
-        "url": "index.html?mode=selection-toolbar",
-        "width": 348,
-        "height": 46,
-        "resizable": false,
-        "decorations": false,
-        "transparent": true,
-        "alwaysOnTop": true,
-        "skipTaskbar": true,
-        "shadow": false,
-        "focus": false,
-        "focusable": false,
-        "dragDropEnabled": false,
-        "visible": false
       }
     ],
     "security": {

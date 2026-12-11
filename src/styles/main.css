@@ -74,14 +74,6 @@
   }
 }
 
-/* Transparent floating window (selection-toolbar): zero gray/beige background bleed on html/body/#app */
-html.qd-transparent-window,
-html.qd-transparent-window body,
-html.qd-transparent-window #app {
-  background: transparent !important;
-  background-color: transparent !important;
-}
-
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }

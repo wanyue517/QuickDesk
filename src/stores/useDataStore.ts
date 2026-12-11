@@ -68,6 +68,7 @@ export function createDefaultSettings(): AppSettings {
     translationTargetLang: 'auto',
     customTranslationUrl: '',
     translationProxyUrl: '',
+    translationAzureRegion: '',
     shortcuts: [
       {
         id: 'toggle_window',

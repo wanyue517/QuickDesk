@@ -54,3 +54,32 @@ pub fn get_ai_api_key(db: &DbState) -> Result<Option<String>, String> {
 pub fn has_ai_api_key(db: &DbState) -> Result<bool, String> {
     Ok(get_ai_api_key(db)?.is_some())
 }
+
+fn translation_entry(provider: &str) -> Result<Entry, String> {
+    let user = match provider {
+        "azure" => "translation_azure_api_key",
+        "deepl" => "translation_deepl_api_key",
+        _ => return Err("不支持的翻译服务".into()),
+    };
+    Entry::new(SERVICE_NAME, user).map_err(|_| "无法打开系统凭据管理器".into())
+}
+
+pub fn save_translation_key(provider: &str, api_key: &str) -> Result<(), String> {
+    let entry = translation_entry(provider)?;
+    if api_key.trim().is_empty() {
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(_) => Err("无法清除翻译密钥".into()),
+        }
+    } else {
+        entry.set_password(api_key.trim()).map_err(|_| "无法保存翻译密钥到系统凭据管理器".into())
+    }
+}
+
+pub fn get_translation_key(provider: &str) -> Result<Option<String>, String> {
+    match translation_entry(provider)?.get_password() {
+        Ok(value) => Ok(Some(value)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(_) => Err("无法读取系统凭据管理器中的翻译密钥".into()),
+    }
+}

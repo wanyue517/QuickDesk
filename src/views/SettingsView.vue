@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { Download, Upload, Trash2, Archive, Bell, RotateCcw, RefreshCw, Check } from 'lucide-vue-next'
 import PageHeader from '@/components/common/PageHeader.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
@@ -40,8 +40,10 @@ const sections = [
 
 const translationProviderOptions = [
   { value: 'builtin', label: '自动选择（免费）' },
-  { value: 'edge', label: '微软 Edge 翻译' },
-  { value: 'youdao', label: '有道翻译' },
+  { value: 'azure', label: 'Azure Translator（API）' },
+  { value: 'deepl', label: 'DeepL（API）' },
+  { value: 'edge', label: 'Edge（旧版网页接口）' },
+  { value: 'youdao', label: '有道（旧版网页接口）' },
   { value: 'mymemory', label: 'MyMemory 翻译' },
   { value: 'google', label: 'Google 翻译' },
   { value: 'ai', label: 'AI 翻译' },
@@ -54,6 +56,38 @@ const translationTargetOptions = [
   { value: 'en', label: '始终译为英文' },
 ]
 
+const translationKeyInput = ref('')
+const translationKeySaved = ref(false)
+const translationKeyBusy = ref(false)
+watch(() => dataStore.settings.translationProvider, async (provider) => {
+  translationKeyInput.value = ''
+  translationKeySaved.value = false
+  if (!isTauriRuntime() || (provider !== 'azure' && provider !== 'deepl')) return
+  try {
+    const { invoke } = await import('@tauri-apps/api/core')
+    const saved = await invoke<boolean>('has_translation_api_key', { provider })
+    if (dataStore.settings.translationProvider === provider) translationKeySaved.value = saved
+  } catch { /* credential status is optional */ }
+}, { immediate: true })
+
+async function saveTranslationKey(clear = false) {
+  const provider = dataStore.settings.translationProvider
+  if (translationKeyBusy.value || (provider !== 'azure' && provider !== 'deepl')) return
+  if (!clear && !translationKeyInput.value.trim()) return
+  translationKeyBusy.value = true
+  try {
+    const { invoke } = await import('@tauri-apps/api/core')
+    await invoke('save_translation_api_key', { provider, apiKey: clear ? '' : translationKeyInput.value })
+    if (dataStore.settings.translationProvider === provider) {
+      translationKeySaved.value = !clear
+      translationKeyInput.value = ''
+    }
+    appStore.showToast(clear ? '已清除翻译密钥' : '已保存翻译密钥', { variant: 'success' })
+  } catch (error) {
+    appStore.showToast(error instanceof Error ? error.message : String(error), { variant: 'destructive' })
+  } finally { translationKeyBusy.value = false }
+}
+
 const translationTesting = ref(false)
 const translationTestResult = ref<{ ok: boolean; message: string } | null>(null)
 async function testTranslation() {
@@ -65,7 +99,7 @@ async function testTranslation() {
     const target = settings.translationTargetLang === 'en' ? 'en' : 'zh'
     const result = await translateText(target === 'en' ? '早上好，今天过得怎么样？' : 'Good morning, how are you today?', {
       provider: settings.translationProvider, targetLang: target,
-      customUrl: settings.customTranslationUrl, proxyUrl: settings.translationProxyUrl,
+      customUrl: settings.customTranslationUrl, proxyUrl: settings.translationProxyUrl, azureRegion: settings.translationAzureRegion,
       aiConfig: { baseUrl: settings.aiBaseUrl, model: settings.aiModel, timeoutMs: settings.aiTimeoutMs },
     })
     translationTestResult.value = { ok: result.ok, message: result.ok ? result.translatedText : result.error || '翻译失败' }
@@ -616,7 +650,17 @@ function confirmRestore() {
               <QdInput :model-value="dataStore.settings.translationProxyUrl" placeholder="留空：系统代理；direct：直连" @update:model-value="dataStore.updateSettings({ translationProxyUrl: $event })" />
               <p class="text-[12px] text-muted-foreground">也可填写 HTTP 或 SOCKS5 代理，例如 http://127.0.0.1:7897。仅用于非 AI 翻译，不填写账号密码。</p>
             </div>
-            <p v-if="['builtin', 'edge', 'youdao', 'mymemory', 'google'].includes(dataStore.settings.translationProvider)" class="text-[12px] text-muted-foreground">在线翻译会向对应服务发送选中的文本，免费接口可能限额或暂时不可用。</p>
+            <div v-if="['azure', 'deepl'].includes(dataStore.settings.translationProvider)" class="pt-2.5 border-t border-border/60 space-y-2">
+              <label class="block text-[12px] text-muted-foreground">API Key（{{ translationKeySaved ? '已保存' : '未配置' }}）</label>
+              <div class="flex gap-2">
+                <QdInput v-model="translationKeyInput" type="password" placeholder="填写官方服务 API Key" class="flex-1 min-w-0" />
+                <QdButton size="sm" :loading="translationKeyBusy" :disabled="!translationKeyInput.trim()" @click="saveTranslationKey()">保存</QdButton>
+                <QdButton v-if="translationKeySaved" variant="ghost" size="sm" :disabled="translationKeyBusy" @click="saveTranslationKey(true)">清除</QdButton>
+              </div>
+              <QdInput v-if="dataStore.settings.translationProvider === 'azure'" :model-value="dataStore.settings.translationAzureRegion" placeholder="Azure 区域（如 eastus，按资源配置）" @update:model-value="dataStore.updateSettings({ translationAzureRegion: $event })" />
+              <p class="text-[12px] text-muted-foreground">请使用官方免费层密钥；服务商可能限制注册地区及额度。密钥保存在系统凭据管理器，不随备份导出。</p>
+            </div>
+            <p v-if="['builtin', 'edge', 'youdao', 'mymemory', 'google'].includes(dataStore.settings.translationProvider)" class="text-[12px] text-muted-foreground">公开或旧版网页接口可能限流、失效；自动选择仅尝试 MyMemory 和 Google，不自动使用 AI。</p>
             <div
               v-if="dataStore.settings.translationProvider === 'custom'"
               class="pt-2.5 border-t border-border/60 space-y-1.5"
@@ -749,7 +793,7 @@ function confirmRestore() {
           <div class="space-y-3">
             <div class="p-3 bg-card border border-border rounded-[var(--radius)] space-y-1">
               <div class="text-[14px] font-semibold text-foreground">QuickDesk</div>
-              <div class="text-[12px] text-muted-foreground">版本 0.1.24</div>
+              <div class="text-[12px] text-muted-foreground">版本 0.1.25</div>
               <p class="text-[12px] text-muted-foreground leading-[18px]">
                 轻量、快速的个人桌面笔记与效率工具。
               </p>

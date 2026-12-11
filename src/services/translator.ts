@@ -2,10 +2,11 @@ import { isTauriRuntime } from './bridge'
 import { streamAiCompletion, type AiRequestConfig } from './aiClient'
 
 export interface TranslationOptions {
-  provider: 'builtin' | 'edge' | 'youdao' | 'mymemory' | 'google' | 'ai' | 'custom'
+  provider: 'builtin' | 'edge' | 'youdao' | 'mymemory' | 'google' | 'azure' | 'deepl' | 'ai' | 'custom'
   targetLang: 'auto' | 'zh' | 'en'
   customUrl?: string
   proxyUrl?: string
+  azureRegion?: string
   aiConfig?: AiRequestConfig
 }
 
@@ -143,6 +144,22 @@ export async function translateText(
 
   const target = detectTargetLanguage(clean, options.targetLang)
   const direction = target === 'zh' ? '译为中文' : '译为英文'
+
+  if (options.provider === 'azure' || options.provider === 'deepl') {
+    const providerLabel = options.provider === 'azure' ? 'Azure Translator' : 'DeepL API'
+    try {
+      if (!isTauriRuntime()) throw new Error('正式翻译 API 仅支持桌面客户端')
+      const { invoke } = await import('@tauri-apps/api/core')
+      const translatedText = await invoke<string>('official_translate', {
+        text: clean, target, provider: options.provider,
+        proxyUrl: options.proxyUrl?.trim() || null, azureRegion: options.azureRegion?.trim() || null,
+      })
+      return { ok: true, translatedText, detectedDirection: direction, providerLabel }
+    } catch (error) {
+      return { ok: false, translatedText: '', detectedDirection: direction, providerLabel,
+        error: error instanceof Error ? error.message : String(error) }
+    }
+  }
 
   // Provider: AI
   if (options.provider === 'ai') {

@@ -201,10 +201,11 @@ export interface AppSettings {
 
   // Global selection toolbar & Translation
   globalSelectionEnabled: boolean
-  translationProvider: 'builtin' | 'edge' | 'youdao' | 'mymemory' | 'google' | 'ai' | 'custom'
+  translationProvider: 'builtin' | 'edge' | 'youdao' | 'mymemory' | 'google' | 'azure' | 'deepl' | 'ai' | 'custom'
   translationTargetLang: 'auto' | 'zh' | 'en'
   customTranslationUrl: string
   translationProxyUrl: string
+  translationAzureRegion: string
 
   // Shortcuts
   shortcuts: ShortcutBinding[]

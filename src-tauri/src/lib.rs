@@ -191,6 +191,7 @@ async fn translation_response(request: reqwest::RequestBuilder) -> Result<reqwes
         return Err(match status.as_u16() {
             401 | 403 => format!("HTTP {}（接口拒绝或鉴权失效）", status.as_u16()),
             429 => "HTTP 429（请求频率或额度限制）".into(),
+            456 => "HTTP 456（翻译额度已耗尽）".into(),
             _ => format!("HTTP {}", status.as_u16()),
         });
     }
@@ -275,6 +276,46 @@ async fn translate_with_provider(client: &reqwest::Client, provider: &str, text:
 }
 
 #[tauri::command]
+fn save_translation_api_key(provider: String, api_key: String) -> Result<(), String> {
+    secrets::save_translation_key(&provider, &api_key)
+}
+
+#[tauri::command]
+fn has_translation_api_key(provider: String) -> Result<bool, String> {
+    Ok(secrets::get_translation_key(&provider)?.is_some())
+}
+
+#[tauri::command]
+async fn official_translate(text: String, target: String, provider: String, proxy_url: Option<String>, azure_region: Option<String>) -> Result<String, String> {
+    let key = secrets::get_translation_key(&provider)?.ok_or_else(|| "请先在设置中保存此翻译服务的 API Key".to_string())?;
+    if text.trim().is_empty() { return Err("没有可翻译的内容".into()); }
+    if !matches!(target.as_str(), "zh" | "en") { return Err("不支持的目标语言".into()); }
+    let client = translation_client(proxy_url.as_deref())?;
+    let zh = target == "zh";
+    match provider.as_str() {
+        "azure" => {
+            let mut request = client.post("https://api.cognitive.microsofttranslator.com/translate")
+                .query(&[("api-version", "3.0"), ("to", if zh { "zh-Hans" } else { "en" })])
+                .header("Ocp-Apim-Subscription-Key", key)
+                .json(&serde_json::json!([{ "Text": text }]));
+            if let Some(region) = azure_region.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                request = request.header("Ocp-Apim-Subscription-Region", region);
+            }
+            let json = translation_json(request).await?;
+            nonempty(json.pointer("/0/translations/0/text").and_then(|v| v.as_str()))
+        }
+        "deepl" => {
+            let endpoint = if key.ends_with(":fx") { "https://api-free.deepl.com/v2/translate" } else { "https://api.deepl.com/v2/translate" };
+            let json = translation_json(client.post(endpoint)
+                .header("Authorization", format!("DeepL-Auth-Key {key}"))
+                .json(&serde_json::json!({"text":[text],"target_lang":if zh {"ZH-HANS"} else {"EN-US"}}))).await?;
+            nonempty(json.pointer("/translations/0/text").and_then(|v| v.as_str()))
+        }
+        _ => Err("不支持的翻译服务".into()),
+    }
+}
+
+#[tauri::command]
 async fn builtin_translate(text: String, target: String, provider: Option<String>, proxy_url: Option<String>) -> Result<String, String> {
     let text = text.trim();
     if text.is_empty() { return Err("没有可翻译的内容".into()); }
@@ -282,7 +323,7 @@ async fn builtin_translate(text: String, target: String, provider: Option<String
     let provider = provider.as_deref().unwrap_or("builtin");
     let client = translation_client(proxy_url.as_deref())?;
     let sources: &[&str] = if provider == "builtin" {
-        &["mymemory", "google", "edge", "youdao"]
+        &["mymemory", "google"]
     } else {
         std::slice::from_ref(&provider)
     };
@@ -557,6 +598,9 @@ pub fn run() {
             ai_chat_proxy,
             http_get_proxy,
             builtin_translate,
+            save_translation_api_key,
+            has_translation_api_key,
+            official_translate,
             set_global_selection_enabled,
             apply_live_window_settings,
             resize_selection_toolbar,

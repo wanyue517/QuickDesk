@@ -409,40 +409,25 @@ mod win_impl {
         };
         let scale = win.monitor_from_point(point.x as f64, point.y as f64)
             .ok().flatten().map_or(1.0, |monitor| monitor.scale_factor());
-        let mut placement = Placement { anchor, work, scale, above: true };
-        let above_space = available_height(placement);
-        placement.above = false;
-        let below_space = available_height(placement);
-        // Prefer the roomier side, especially for the expandable panels.
-        placement.above = above_space >= below_space;
-        Some(placement)
-    }
-
-    fn available_height(placement: Placement) -> i32 {
-        let gap = (2.0 * placement.scale).round() as i32;
-        if placement.above {
-            placement.anchor.top_y.min(placement.work.bottom) - gap - placement.work.top
-        } else {
-            placement.work.bottom - placement.anchor.bottom_y.max(placement.work.top) - gap
-        }
+        Some(Placement { anchor, work, scale, above: false })
     }
 
     fn toolbar_rect(placement: Placement, _logical_w: f64, logical_h: f64) -> (i32, i32, i32, i32) {
-        let Placement { anchor, above, work, scale } = placement;
+        let Placement { anchor, work, scale, .. } = placement;
         let gap = (2.0 * scale).round() as i32;
         let screen_h = (work.bottom - work.top).max(1);
         let w = ((BAR_WIDTH * scale).round() as i32).clamp(1, (work.right - work.left).max(1));
         let reserve = ((MAX_PANEL_HEIGHT * scale).round() as i32).clamp(1, screen_h);
         let h = ((logical_h * scale).round() as i32).clamp(1, reserve);
         let x = (anchor.center_x - w / 2).clamp(work.left, work.right - w);
-        // Compute the anchor edge using the largest panel, even for the initial
-        // 46px bar. This avoids a jump when the panel later reaches a screen edge.
-        let y = if above {
-            let bottom = (anchor.top_y - gap).clamp(work.top + reserve, work.bottom);
-            bottom - h
-        } else {
-            (anchor.bottom_y + gap).clamp(work.top, work.bottom - reserve)
-        };
+        // Prefer below the selection. Near the bottom, place the complete future
+        // panel above it if possible. In either case expansion goes DOWN only.
+        let below = anchor.bottom_y.saturating_add(gap);
+        let above = anchor.top_y.saturating_sub(gap).saturating_sub(reserve);
+        let y = if below <= work.bottom - reserve { below }
+            else if above >= work.top { above }
+            else { below.clamp(work.top, work.bottom - reserve) }
+            .clamp(work.top, work.bottom - reserve);
         (x, y, w, h)
     }
 
@@ -451,7 +436,7 @@ mod win_impl {
     ) -> Result<(), String> {
         let (x, y, w, h) = toolbar_rect(placement, logical_w, logical_h);
         let hwnd = win.hwnd().map_err(|err| err.to_string())?;
-        let flags = SWP_NOACTIVATE | if show { SWP_SHOWWINDOW } else { SWP_NOZORDER };
+        let flags = SWP_NOACTIVATE | if show { SWP_SHOWWINDOW } else { SWP_NOZORDER | if unsafe { IsWindowVisible(hwnd.0) != 0 } { SWP_NOMOVE } else { 0 } };
         // Repeated requests for an identical visible rectangle should not
         // trigger another native resize or WebView repaint.
         if !show {
@@ -642,8 +627,8 @@ mod win_impl {
                 assert!(x >= 0 && y >= 0 && x + w <= 1920 && y + h <= 1040);
                 let (bar_x, bar_y, bar_w, bar_h) = toolbar_rect(p, BAR_WIDTH, BAR_HEIGHT);
                 assert_eq!((x, w), (bar_x, bar_w));
-                if p.above { assert_eq!(y + h, bar_y + bar_h); }
-                else { assert_eq!(y, bar_y); }
+                assert_eq!(y, bar_y);
+                assert!(bar_h <= h);
             }
         }
         #[test]
@@ -653,11 +638,11 @@ mod win_impl {
                     for (top, bottom) in [(10, 40), (510, 550), (980, 1030), (0, 1040)] {
                         let p = placement(above, top, bottom, scale);
                         let (bx, by, bw, bh) = toolbar_rect(p, BAR_WIDTH, BAR_HEIGHT);
-                        for height in [96.0, MAX_PANEL_HEIGHT, BAR_HEIGHT] {
+                        for height in [83.0, MAX_PANEL_HEIGHT, BAR_HEIGHT] {
                             let (x, y, w, h) = toolbar_rect(p, BAR_WIDTH, height);
                             assert_eq!((x, w), (bx, bw));
-                            if above { assert_eq!(y + h, by + bh); }
-                            else { assert_eq!(y, by); }
+                            assert_eq!(y, by);
+                            assert!(bh <= h);
                             assert!(x >= 0 && y >= 0 && x + w <= 1920 && y + h <= 1040);
                         }
                     }

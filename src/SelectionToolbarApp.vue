@@ -22,7 +22,6 @@ const dataStore = useDataStore()
 const capturedText = ref('')
 const panelMode = ref<'bar' | 'reminder' | 'translate'>('bar')
 const captureId = ref<number | null>(null)
-const toolbarAbove = ref(true)
 const translating = ref(false)
 const translatedText = ref('')
 const translateMeta = ref('')
@@ -39,7 +38,7 @@ let resizeDirty = false
 let lastSize = ''
 // Shared with native BAR_WIDTH/BAR_HEIGHT. Only mode changes resize the window.
 const TOOLBAR_WIDTH = 392
-const PANEL_HEIGHT = { bar: 46, reminder: 96, translate: 236 } as const
+const PANEL_HEIGHT = { bar: 46, reminder: 83, translate: 236 } as const
 
 const reminderPresets = computed(() => {
   const opts = {
@@ -147,6 +146,7 @@ async function runTranslate() {
     targetLang: dataStore.settings.translationTargetLang,
     customUrl: dataStore.settings.customTranslationUrl,
     proxyUrl: dataStore.settings.translationProxyUrl,
+    azureRegion: dataStore.settings.translationAzureRegion,
     aiConfig: {
       baseUrl: dataStore.settings.aiBaseUrl,
       model: dataStore.settings.aiModel,
@@ -196,7 +196,6 @@ onMounted(async () => {
       translationRun++
       lastSize = ''
       capturedText.value = ev.payload.text
-      toolbarAbove.value = ev.payload.above
       panelMode.value = 'bar'
       translatedText.value = ''
       translateError.value = null
@@ -225,12 +224,11 @@ onBeforeUnmount(() => {
 <template>
   <div class="relative w-full h-full bg-transparent select-none overflow-hidden">
     <div
-      class="absolute inset-x-0.5 flex rounded-[12px] bg-popover text-popover-foreground border border-border shadow-md overflow-hidden"
-      :class="toolbarAbove ? 'bottom-0.5 flex-col-reverse' : 'top-0.5 flex-col'"
+      class="absolute inset-x-0.5 top-0.5 flex flex-col rounded-[12px] bg-popover text-popover-foreground border border-border shadow-md overflow-hidden"
       :style="{ height: panelMode === 'bar' ? '42px' : 'calc(100% - 4px)' }"
     >
       <!-- The action row stays attached to the selection-facing edge. -->
-      <div class="h-10 shrink-0 px-1.5 flex items-center gap-0.5" @mousedown.prevent>
+      <div class="h-10 shrink-0 px-1.5 py-1 flex items-center gap-0.5" @mousedown.prevent>
         <button
           type="button"
           class="h-8 flex-1 min-w-0 px-1 rounded-[var(--radius)] inline-flex justify-center items-center gap-1.5 text-[13px] font-medium text-foreground hover:bg-muted whitespace-nowrap cursor-pointer transition-colors"
@@ -293,10 +291,9 @@ onBeforeUnmount(() => {
       <!-- Downward Expanding Quick Reminder Presets -->
       <div
         v-if="panelMode === 'reminder'"
-        class="flex-1 min-h-0 overflow-hidden border-border bg-popover"
-        :class="toolbarAbove ? 'border-b' : 'border-t'"
+        class="flex-1 min-h-0 overflow-hidden border-t border-border bg-popover"
       >
-        <div class="h-full min-h-0 px-2 grid grid-cols-5 gap-1 items-center overflow-y-auto">
+        <div class="h-full min-h-0 px-2 py-1 grid grid-cols-5 gap-1 items-center overflow-y-auto">
         <button
           v-for="p in reminderPresets"
           :key="p.key"
@@ -313,8 +310,7 @@ onBeforeUnmount(() => {
       <!-- Downward Expanding Translation Panel (seamless popover background, auto-fit height) -->
       <div
         v-if="panelMode === 'translate'"
-        class="flex-1 min-h-0 overflow-hidden border-border bg-popover"
-        :class="toolbarAbove ? 'border-b' : 'border-t'"
+        class="flex-1 min-h-0 overflow-hidden border-t border-border bg-popover"
       >
         <div class="h-full min-h-0 flex flex-col px-3 py-2.5 gap-2 overflow-hidden">
         <div v-if="translating" class="flex-1 flex items-center justify-center gap-2 text-[13px] text-muted-foreground">

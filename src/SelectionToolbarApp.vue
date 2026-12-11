@@ -30,6 +30,7 @@ const translateError = ref<string | null>(null)
 const copiedTranslation = ref(false)
 
 let unlistenCapture: (() => void) | null = null
+let unlistenDismiss: (() => void) | null = null
 let unlistenSettings: (() => void) | null = null
 let settingsRevision = 0
 let translationRun = 0
@@ -37,7 +38,7 @@ let resizeScheduled = false
 let resizeBusy = false
 let resizeDirty = false
 let lastSize = ''
-// Shared with native BAR_WIDTH/BAR_HEIGHT. Only mode changes resize the window.
+// Shared with native BAR_WIDTH/BAR_HEIGHT. Mode changes only update the clipped region.
 const TOOLBAR_WIDTH = 392
 const PANEL_HEIGHT = { bar: 46, reminder: 83, translate: 236 } as const
 
@@ -167,10 +168,12 @@ async function runTranslate() {
 
 async function copyTranslation() {
   if (!translatedText.value) return
-  await nativeBridge.writeClipboardText(translatedText.value)
+  const id = captureId.value
+  const copied = await nativeBridge.writeClipboardText(translatedText.value)
+  if (!copied || captureId.value !== id) return
   copiedTranslation.value = true
   setTimeout(() => {
-    copiedTranslation.value = false
+    if (captureId.value === id) copiedTranslation.value = false
   }, 1500)
 }
 
@@ -192,6 +195,14 @@ onMounted(async () => {
       settingsRevision = payload.revision
       dataStore.settings = { ...createDefaultSettings(), ...payload.settings }
       dataStore.applyThemeAndDensity()
+    })
+    unlistenDismiss = await listen<number>('quickdesk://selection-dismissed', ({ payload }) => {
+      if (captureId.value !== payload) return
+      translationRun++
+      captureId.value = null
+      panelMode.value = 'bar'
+      translating.value = false
+      copiedTranslation.value = false
     })
     unlistenCapture = await listen<{ text: string; above: boolean; captureId: number }>('quickdesk://selection-captured', (ev) => {
       translationRun++
@@ -218,6 +229,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
   unlistenCapture?.()
+  unlistenDismiss?.()
   unlistenSettings?.()
 
 })
@@ -226,68 +238,68 @@ onBeforeUnmount(() => {
 <template>
   <div class="relative w-full h-full bg-transparent select-none overflow-hidden">
     <div
-      class="absolute inset-x-0.5 flex rounded-[12px] bg-popover text-popover-foreground border border-border shadow-md overflow-hidden"
-      :class="toolbarAbove ? 'bottom-0.5 flex-col-reverse' : 'top-0.5 flex-col'"
+      class="absolute left-[2px] right-[2px] flex rounded-[12px] bg-popover text-popover-foreground border border-border overflow-hidden"
+      :class="toolbarAbove ? 'bottom-[2px] flex-col-reverse' : 'top-[2px] flex-col'"
       :style="{ height: `min(${PANEL_HEIGHT[panelMode] - 4}px, calc(100% - 4px))` }"
     >
       <!-- The action row stays attached to the selection-facing edge. -->
-      <div class="h-10 shrink-0 px-1.5 py-1 flex items-center gap-0.5" @mousedown.prevent>
+      <div class="h-[40px] shrink-0 px-[6px] py-[4px] flex items-center gap-[2px]" @mousedown.prevent>
         <button
           type="button"
-          class="h-8 flex-1 min-w-0 px-1 rounded-[var(--radius)] inline-flex justify-center items-center gap-1.5 text-[13px] font-medium text-foreground hover:bg-muted whitespace-nowrap cursor-pointer transition-colors"
+          class="h-[32px] flex-1 min-w-0 px-[4px] rounded-[var(--radius)] inline-flex justify-center items-center gap-[6px] text-[13px] leading-[18px] font-medium text-foreground hover:bg-muted whitespace-nowrap cursor-pointer transition-colors"
           @click="dispatchAction('note', capturedText, { showMain: false })"
         >
-          <FileText class="w-4 h-4 text-primary shrink-0" :stroke-width="1.75" />
+          <FileText class="w-[16px] h-[16px] text-primary shrink-0" :stroke-width="1.75" />
           <span>笔记</span>
         </button>
 
         <button
           type="button"
-          class="h-8 flex-1 min-w-0 px-1 rounded-[var(--radius)] inline-flex justify-center items-center gap-1.5 text-[13px] font-medium text-foreground hover:bg-muted whitespace-nowrap cursor-pointer transition-colors"
+          class="h-[32px] flex-1 min-w-0 px-[4px] rounded-[var(--radius)] inline-flex justify-center items-center gap-[6px] text-[13px] leading-[18px] font-medium text-foreground hover:bg-muted whitespace-nowrap cursor-pointer transition-colors"
           @click="dispatchAction('todo', capturedText, { showMain: false })"
         >
-          <ListTodo class="w-4 h-4 text-primary shrink-0" :stroke-width="1.75" />
+          <ListTodo class="w-[16px] h-[16px] text-primary shrink-0" :stroke-width="1.75" />
           <span>待办</span>
         </button>
 
         <button
           type="button"
-          class="h-8 flex-1 min-w-0 px-1 rounded-[var(--radius)] inline-flex justify-center items-center gap-1.5 text-[13px] font-medium whitespace-nowrap cursor-pointer transition-colors"
+          class="h-[32px] flex-1 min-w-0 px-[4px] rounded-[var(--radius)] inline-flex justify-center items-center gap-[6px] text-[13px] leading-[18px] font-medium whitespace-nowrap cursor-pointer transition-colors"
           :class="panelMode === 'reminder' ? 'bg-accent text-accent-foreground' : 'text-foreground hover:bg-muted'"
           @click="openReminderPresets"
         >
-          <Bell class="w-4 h-4 text-warning shrink-0" :stroke-width="1.75" />
+          <Bell class="w-[16px] h-[16px] text-warning shrink-0" :stroke-width="1.75" />
           <span>提醒</span>
         </button>
 
         <button
           type="button"
-          class="h-8 flex-1 min-w-0 px-1 rounded-[var(--radius)] inline-flex justify-center items-center gap-1.5 text-[13px] font-medium whitespace-nowrap cursor-pointer transition-colors"
+          class="h-[32px] flex-1 min-w-0 px-[4px] rounded-[var(--radius)] inline-flex justify-center items-center gap-[6px] text-[13px] leading-[18px] font-medium whitespace-nowrap cursor-pointer transition-colors"
           :class="panelMode === 'translate' ? 'bg-accent text-accent-foreground' : 'text-foreground hover:bg-muted'"
           @click="runTranslate"
         >
-          <Languages class="w-4 h-4 text-info shrink-0" :stroke-width="1.75" />
+          <Languages class="w-[16px] h-[16px] text-info shrink-0" :stroke-width="1.75" />
           <span>翻译</span>
         </button>
 
         <button
           type="button"
-          class="h-8 flex-1 min-w-0 px-1 rounded-[var(--radius)] inline-flex justify-center items-center gap-1.5 text-[13px] font-medium text-primary hover:bg-accent whitespace-nowrap cursor-pointer transition-colors"
+          class="h-[32px] flex-1 min-w-0 px-[4px] rounded-[var(--radius)] inline-flex justify-center items-center gap-[6px] text-[13px] leading-[18px] font-medium text-primary hover:bg-accent whitespace-nowrap cursor-pointer transition-colors"
           @click="dispatchAction('ai', capturedText, { showMain: true })"
         >
-          <Sparkles class="w-4 h-4 shrink-0" :stroke-width="1.75" />
+          <Sparkles class="w-[16px] h-[16px] shrink-0" :stroke-width="1.75" />
           <span>AI</span>
         </button>
 
-        <div class="w-px h-4 bg-border mx-0.5 shrink-0" />
+        <div class="w-px h-[16px] bg-border mx-[2px] shrink-0" />
 
         <button
           type="button"
           aria-label="关闭"
-          class="w-7 h-7 rounded-[var(--radius)] flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer shrink-0 transition-colors"
+          class="w-[28px] h-[32px] rounded-[var(--radius)] flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer shrink-0 transition-colors"
           @click="hideSelf"
         >
-          <X class="w-4 h-4" :stroke-width="1.75" />
+          <X class="w-[16px] h-[16px]" :stroke-width="1.75" />
         </button>
       </div>
 
@@ -297,12 +309,12 @@ onBeforeUnmount(() => {
         class="flex-1 min-h-0 overflow-hidden border-border bg-popover"
         :class="toolbarAbove ? 'border-b' : 'border-t'"
       >
-        <div class="h-full min-h-0 px-2 py-1 grid grid-cols-5 gap-1 items-center overflow-y-auto">
+        <div class="h-full min-h-0 px-[6px] py-[4px] grid grid-cols-5 gap-[4px] items-center overflow-y-auto">
         <button
           v-for="p in reminderPresets"
           :key="p.key"
           type="button"
-          class="h-7 min-w-0 px-1 rounded-[var(--radius)] bg-card border border-input hover:bg-accent hover:text-accent-foreground hover:border-primary/50 text-[12px] font-medium truncate cursor-pointer transition-colors"
+          class="h-[28px] min-w-0 px-[4px] leading-[18px] rounded-[var(--radius)] bg-card border border-input hover:bg-accent hover:text-accent-foreground hover:border-primary/50 text-[12px] font-medium truncate cursor-pointer transition-colors"
           :title="p.label"
           @click="pickReminderPreset(p.fireAtUtc)"
         >
@@ -319,7 +331,7 @@ onBeforeUnmount(() => {
       >
         <div class="h-full min-h-0 flex flex-col px-3 py-2.5 gap-2 overflow-hidden">
         <div v-if="translating" class="flex-1 flex items-center justify-center gap-2 text-[13px] text-muted-foreground">
-          <Loader2 class="w-4 h-4 animate-spin text-primary shrink-0" />
+          <Loader2 class="w-[16px] h-[16px] animate-spin text-primary shrink-0" />
           <span>翻译中…</span>
         </div>
 

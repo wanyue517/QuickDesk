@@ -89,10 +89,10 @@ mod win_impl {
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible,
-        SetWindowPos, SetWindowsHookExW, HWND_TOPMOST, MA_NOACTIVATE, MSG, MSLLHOOKSTRUCT,
+        SetWindowPos, SetWindowsHookExW, HWND_TOPMOST, KBDLLHOOKSTRUCT, MA_NOACTIVATE, MSG, MSLLHOOKSTRUCT,
         SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
         WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEWHEEL,
-        WM_MOUSEACTIVATE, WM_MOUSEHWHEEL, WM_RBUTTONDOWN, WM_SYSKEYDOWN,
+        WM_MOUSEACTIVATE, WM_MOUSEHWHEEL, WM_RBUTTONDOWN, WM_MBUTTONDOWN, WM_XBUTTONDOWN, WM_SYSKEYDOWN,
     };
 
     const BAR_WIDTH: f64 = 392.0;
@@ -131,6 +131,7 @@ mod win_impl {
     static CAPTURE: Mutex<Option<ToolbarCapture>> = Mutex::new(None);
     static HOOK_ENABLED: AtomicBool = AtomicBool::new(true);
     static ACTIVE: AtomicBool = AtomicBool::new(false);
+    static PANEL_OPEN: AtomicBool = AtomicBool::new(false);
     static INPUT_GENERATION: AtomicU64 = AtomicU64::new(0);
     static DOWN_POS: AtomicI64 = AtomicI64::new(0);
     static TOOLBAR_HWND: AtomicI64 = AtomicI64::new(0);
@@ -223,8 +224,13 @@ mod win_impl {
                         }
                     }
                 }
-                WM_RBUTTONDOWN | WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+                WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => {
                     if !inside_visible_toolbar(point) { dismiss(Some(point)); }
+                },
+                WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+                    if !inside_visible_toolbar(point) && !PANEL_OPEN.load(Ordering::Acquire) {
+                        dismiss(Some(point));
+                    }
                 },
                 _ => {}
             }
@@ -232,9 +238,14 @@ mod win_impl {
         CallNextHookEx(std::ptr::null_mut(), n_code, w_param, l_param)
     }
 
+    fn keyboard_should_dismiss(vk: u32) -> bool {
+        vk == 0x1B // VK_ESCAPE; do not dismiss for typing, shortcuts or modifiers.
+    }
+
     unsafe extern "system" fn keyboard_hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARAM) -> LRESULT {
         if n_code >= 0 && HOOK_ENABLED.load(Ordering::Relaxed) && matches!(w_param as u32, WM_KEYDOWN | WM_SYSKEYDOWN) {
-            dismiss(None);
+            let key = &*(l_param as *const KBDLLHOOKSTRUCT);
+            if keyboard_should_dismiss(key.vkCode) { dismiss(None); }
         }
         CallNextHookEx(std::ptr::null_mut(), n_code, w_param, l_param)
     }
@@ -482,6 +493,7 @@ mod win_impl {
             if capture.id != capture_id || !is_generation_current(capture.id) { return Ok(()); }
             let hwnd = win.hwnd().map_err(|err| err.to_string())?;
             apply_clip(&win, capture.placement, logical_h)?;
+            PANEL_OPEN.store(logical_h > BAR_HEIGHT, Ordering::Release);
             if unsafe { IsWindowVisible(hwnd.0) == 0 } {
                 if unsafe { SetWindowPos(hwnd.0, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW) } == 0 {
                     return Err(std::io::Error::last_os_error().to_string());
@@ -492,7 +504,8 @@ mod win_impl {
     }
 
     fn hide_window(win: &WebviewWindow) {
-        *CAPTURE.lock().unwrap() = None;
+        let previous = CAPTURE.lock().unwrap().take();
+        PANEL_OPEN.store(false, Ordering::Release);
         if let Ok(hwnd) = win.hwnd() {
             unsafe {
                 SetWindowPos(
@@ -500,6 +513,9 @@ mod win_impl {
                     SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
                 );
             }
+        }
+        if let Some(capture) = previous {
+            let _ = win.emit("quickdesk://selection-dismissed", capture.id);
         }
     }
 
@@ -631,6 +647,13 @@ mod win_impl {
     mod tests {
         use super::*;
         fn work() -> RECT { RECT { left: -1920, top: 0, right: 0, bottom: 1040 } }
+        #[test]
+        fn only_escape_dismisses_from_keyboard() {
+            assert!(keyboard_should_dismiss(0x1B));
+            for key in [0x10, 0x11, 0x12, 0x20, 0x41, 0x43, 0x56, 0x0D, 0x25, 0x09] {
+                assert!(!keyboard_should_dismiss(key));
+            }
+        }
         #[test]
         fn primary_bar_stays_next_to_selection_and_never_moves() {
             for scale in [1.0, 1.25, 1.5, 2.0] {

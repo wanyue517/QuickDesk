@@ -201,7 +201,7 @@ export interface AppSettings {
 
   // Global selection toolbar & Translation
   globalSelectionEnabled: boolean
-  translationProvider: 'builtin' | 'ai' | 'custom'
+  translationProvider: 'builtin' | 'edge' | 'youdao' | 'mymemory' | 'google' | 'ai' | 'custom'
   translationTargetLang: 'auto' | 'zh' | 'en'
   customTranslationUrl: string
 

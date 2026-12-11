@@ -136,9 +136,11 @@ export const useDataStore = defineStore('data', () => {
   function schedulePersist() {
     if (saveTimer) clearTimeout(saveTimer)
     saveTimer = setTimeout(() => {
-      void persistNow()
+      void persistNow().catch((err) => { console.error('QuickDesk state save failed', err) })
     }, 120)
   }
+
+  let persistQueue: Promise<void> = Promise.resolve()
 
   async function persistNow(): Promise<void> {
     const payload: PersistedState = {
@@ -154,7 +156,10 @@ export const useDataStore = defineStore('data', () => {
       drafts: drafts.value,
       settings: settings.value,
     }
-    await nativeBridge.saveStateBlob('state_v1', payload)
+    const snapshot = JSON.parse(JSON.stringify(payload)) as PersistedState
+    const write = persistQueue.catch(() => {}).then(() => nativeBridge.saveStateBlob('state_v1', snapshot))
+    persistQueue = write
+    await write
   }
 
   async function initialize(): Promise<void> {
@@ -181,6 +186,8 @@ export const useDataStore = defineStore('data', () => {
             : createDefaultSettings().shortcuts,
         }
       }
+      const separateSettings = await nativeBridge.loadStateBlob<Partial<AppSettings>>('settings_v1')
+      if (separateSettings) settings.value = { ...settings.value, ...separateSettings }
       purgeExpiredTrash()
       checkOverdueReminders()
       hasAiKey.value = await nativeBridge.hasAiApiKey()

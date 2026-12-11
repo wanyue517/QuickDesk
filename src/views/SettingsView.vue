@@ -38,8 +38,12 @@ const sections = [
 ] as const
 
 const translationProviderOptions = [
-  { value: 'builtin', label: '内置翻译' },
-  { value: 'ai', label: 'AI 翻译（使用已配置模型）' },
+  { value: 'builtin', label: '自动选择（免费）' },
+  { value: 'edge', label: '微软 Edge 翻译' },
+  { value: 'youdao', label: '有道翻译' },
+  { value: 'mymemory', label: 'MyMemory 翻译' },
+  { value: 'google', label: 'Google 翻译' },
+  { value: 'ai', label: 'AI 翻译' },
   { value: 'custom', label: '自定义接口' },
 ]
 
@@ -50,15 +54,16 @@ const translationTargetOptions = [
 ]
 
 async function toggleGlobalSelection(val: boolean) {
-  dataStore.updateSettings({ globalSelectionEnabled: val })
   if (isTauriRuntime()) {
     try {
       const { invoke } = await import('@tauri-apps/api/core')
       await invoke('set_global_selection_enabled', { enabled: val })
     } catch {
-      // ignore
+      appStore.showToast('划词设置失败，请重试', { variant: 'destructive' })
+      return
     }
   }
+  dataStore.updateSettings({ globalSelectionEnabled: val })
   appStore.showToast(val ? '已开启全局划词工具栏' : '已关闭全局划词工具栏', { duration: 1600 })
 }
 
@@ -120,7 +125,7 @@ async function updateShortcut(id: 'toggle_window' | 'open_clipboard' | 'open_ai'
     s.id === id
       ? {
           ...s,
-          accelerator,
+          accelerator: res.ok ? accelerator : s.accelerator,
           status: res.ok ? ('ok' as const) : ('conflict' as const),
           conflictMessage: res.ok ? undefined : '快捷键已被占用',
         }
@@ -132,10 +137,10 @@ async function updateShortcut(id: 'toggle_window' | 'open_clipboard' | 'open_ai'
   })
 }
 
-function resetShortcuts() {
-  const defaults = createDefaultSettings().shortcuts
-  dataStore.updateSettings({ shortcuts: defaults })
-  appStore.showToast('已恢复默认设置')
+async function resetShortcuts() {
+  for (const shortcut of createDefaultSettings().shortcuts) {
+    await updateShortcut(shortcut.id, shortcut.accelerator)
+  }
 }
 
 async function testNotification() {
@@ -570,8 +575,8 @@ function confirmRestore() {
               <QdSelect
                 :model-value="dataStore.settings.translationProvider"
                 :options="translationProviderOptions"
-                class="w-52"
-                @update:model-value="dataStore.updateSettings({ translationProvider: $event as 'builtin' | 'ai' | 'custom' })"
+                class="w-52 shrink-0 max-w-[65%]"
+                @update:model-value="dataStore.updateSettings({ translationProvider: $event as AppSettings['translationProvider'] })"
               />
             </div>
 
@@ -580,7 +585,7 @@ function confirmRestore() {
               <QdSelect
                 :model-value="dataStore.settings.translationTargetLang"
                 :options="translationTargetOptions"
-                class="w-52"
+                class="w-52 shrink-0 max-w-[65%]"
                 @update:model-value="dataStore.updateSettings({ translationTargetLang: $event as 'auto' | 'zh' | 'en' })"
               />
             </div>
@@ -713,7 +718,7 @@ function confirmRestore() {
           <div class="space-y-3">
             <div class="p-3 bg-card border border-border rounded-[var(--radius)] space-y-1">
               <div class="text-[14px] font-semibold text-foreground">QuickDesk</div>
-              <div class="text-[12px] text-muted-foreground">版本 0.1.19</div>
+              <div class="text-[12px] text-muted-foreground">版本 0.1.20</div>
               <p class="text-[12px] text-muted-foreground leading-[18px]">
                 轻量、快速的个人桌面笔记与效率工具。
               </p>
@@ -724,7 +729,7 @@ function confirmRestore() {
                 <div>
                   <div class="font-medium text-foreground">软件更新</div>
                   <div class="text-[11px] text-muted-foreground">
-                    自动检查并下载安装最新版本
+                    启动、恢复窗口及定期自动检查更新
                   </div>
                 </div>
                 <QdButton

@@ -33,7 +33,15 @@ let pendingUpdateHandle: {
   ) => Promise<void>
 } | null = null
 
-export async function checkForAppUpdate(silent = false): Promise<AvailableUpdateInfo | null> {
+let activeCheck: Promise<AvailableUpdateInfo | null> | null = null
+export function checkForAppUpdate(silent = false): Promise<AvailableUpdateInfo | null> {
+  if (updaterStatus.value === 'downloading' || updaterStatus.value === 'installing') return Promise.resolve(availableUpdate.value)
+  if (activeCheck) return activeCheck
+  activeCheck = performCheck(silent).finally(() => { activeCheck = null })
+  return activeCheck
+}
+
+async function performCheck(silent: boolean): Promise<AvailableUpdateInfo | null> {
   if (!isTauriRuntime()) {
     if (!silent) {
       updaterStatus.value = 'error'
@@ -47,7 +55,7 @@ export async function checkForAppUpdate(silent = false): Promise<AvailableUpdate
 
   try {
     const { check } = await import('@tauri-apps/plugin-updater')
-    const update = await check()
+    const update = await check({ timeout: 15000 })
     if (update) {
       pendingUpdateHandle = update
       const info: AvailableUpdateInfo = {
@@ -69,8 +77,8 @@ export async function checkForAppUpdate(silent = false): Promise<AvailableUpdate
     const lower = raw.toLowerCase()
     if (!silent) {
       if (lower.includes('404') || lower.includes('not found') || lower.includes('could not fetch a valid release json')) {
-        updaterStatus.value = 'up_to_date'
-        updaterError.value = null
+        updaterStatus.value = availableUpdate.value ? 'available' : 'error'
+        updaterError.value = '更新清单不可用，请稍后重试'
       } else if (lower.includes('signature') || lower.includes('pubkey')) {
         updaterStatus.value = 'error'
         updaterError.value = '更新包签名校验失败，请确认发布密钥一致'
@@ -79,14 +87,15 @@ export async function checkForAppUpdate(silent = false): Promise<AvailableUpdate
         updaterError.value = `无法连接 GitHub 更新源（${raw}），请检查网络或代理`
       }
     } else {
-      updaterStatus.value = 'idle'
+      updaterStatus.value = availableUpdate.value ? 'available' : 'error'
+      updaterError.value = `自动检查更新失败（${raw}），稍后将自动重试`
     }
     return null
   }
 }
 
 export async function downloadAndInstallUpdate(): Promise<boolean> {
-  if (!isTauriRuntime() || !pendingUpdateHandle) {
+  if (!isTauriRuntime() || !pendingUpdateHandle || updaterStatus.value === 'downloading' || updaterStatus.value === 'installing') {
     return false
   }
 

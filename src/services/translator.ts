@@ -2,7 +2,7 @@ import { isTauriRuntime } from './bridge'
 import { streamAiCompletion, type AiRequestConfig } from './aiClient'
 
 export interface TranslationOptions {
-  provider: 'builtin' | 'ai' | 'custom'
+  provider: 'builtin' | 'edge' | 'youdao' | 'mymemory' | 'google' | 'ai' | 'custom'
   targetLang: 'auto' | 'zh' | 'en'
   customUrl?: string
   aiConfig?: AiRequestConfig
@@ -74,58 +74,55 @@ async function httpGetText(url: string): Promise<string> {
   return res.text()
 }
 
-async function translateBuiltin(text: string, target: 'zh' | 'en'): Promise<string> {
+const freeLabels = {
+  builtin: '自动翻译', edge: '微软 Edge 翻译', youdao: '有道翻译',
+  mymemory: 'MyMemory 翻译', google: 'Google 翻译',
+} as const
+type FreeProvider = keyof typeof freeLabels
+
+// MyMemory limits the request to 500 UTF-8 bytes. Preserve the entire input.
+export function splitTranslationText(text: string, maxBytes = 450): string[] {
+  const encoder = new TextEncoder()
+  const chunks: string[] = []
+  let chunk = '', size = 0
+  for (const char of text) {
+    const bytes = encoder.encode(char).length
+    if (size + bytes > maxBytes && chunk) {
+      chunks.push(chunk)
+      chunk = ''
+      size = 0
+    }
+    chunk += char
+    size += bytes
+  }
+  if (chunk) chunks.push(chunk)
+  return chunks
+}
+
+async function translateBuiltin(text: string, target: 'zh' | 'en', provider: FreeProvider): Promise<string> {
   const trimmed = text.trim()
-  const lower = trimmed.toLowerCase()
-
-  // 1. Instant offline lookup for single common words when translating to zh
-  if (target === 'zh' && OFFLINE_DICT[lower]) {
-    return OFFLINE_DICT[lower]
+  if (provider === 'builtin' && target === 'zh' && OFFLINE_DICT[trimmed.toLowerCase()]) {
+    return OFFLINE_DICT[trimmed.toLowerCase()]!
   }
-
-  // 2. In Tauri client: use Rust multi-source China-direct translator (Bing/Edge -> Youdao -> MyMemory)
-  if (isTauriRuntime()) {
-    try {
+  const chunks = splitTranslationText(trimmed, 450)
+  const results: string[] = []
+  for (const chunk of chunks) {
+    if (!chunk.trim()) { results.push(chunk); continue }
+    if (isTauriRuntime()) {
       const { invoke } = await import('@tauri-apps/api/core')
-      const translated = await invoke<string>('builtin_translate', {
-        text: trimmed.slice(0, 1500),
-        target,
-      })
-      if (translated && translated.trim()) {
-        return translated.trim()
-      }
-    } catch {
-      // Fall through to offline word-by-word lookup
-    }
-  } else {
-    // Browser preview fallback
-    const srcLang = target === 'zh' ? 'en' : 'zh-CN'
-    const dstLang = target === 'zh' ? 'zh-CN' : 'en'
-    try {
-      const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(trimmed.slice(0, 500))}&langpair=${srcLang}|${dstLang}`
-      const raw = await httpGetText(url)
-      const json = JSON.parse(raw) as {
-        responseData?: { translatedText?: string }
-      }
-      const translated = json?.responseData?.translatedText?.trim()
-      if (translated && translated.toLowerCase() !== trimmed.toLowerCase()) {
-        return translated
-      }
-    } catch {
-      // Fall through
+      const translated = await invoke<string>('builtin_translate', { text: chunk, target, provider })
+      if (!translated?.trim()) throw new Error('翻译服务返回空结果')
+      results.push(translated)
+    } else {
+      if (provider !== 'builtin' && provider !== 'mymemory') throw new Error('该翻译源仅支持桌面客户端')
+      const pair = target === 'zh' ? 'en|zh-CN' : 'zh-CN|en'
+      const raw = await httpGetText(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(chunk)}&langpair=${encodeURIComponent(pair)}`)
+      const data = JSON.parse(raw) as { responseStatus?: number; responseData?: { translatedText?: string } }
+      if (data.responseStatus !== 200 || !data.responseData?.translatedText?.trim()) throw new Error('MyMemory 翻译失败或额度不足')
+      results.push(data.responseData.translatedText)
     }
   }
-
-  // 3. Offline fallback if completely disconnected
-  if (target === 'zh') {
-    const words = trimmed.split(/\s+/)
-    const mapped = words.map((w) => OFFLINE_DICT[w.toLowerCase().replace(/[^a-z]/g, '')] || w)
-    if (mapped.join(' ') !== trimmed) {
-      return mapped.join(' ')
-    }
-  }
-
-  throw new Error('翻译失败，请检查网络连接或在设置中切换为 AI 翻译')
+  return results.join('\n').trim()
 }
 
 export async function translateText(
@@ -200,31 +197,20 @@ export async function translateText(
     try {
       const url = endpoint.includes('{text}')
         ? endpoint
-            .replace('{text}', encodeURIComponent(clean))
-            .replace('{to}', target)
+            .replaceAll('{text}', encodeURIComponent(clean))
+            .replaceAll('{to}', target)
         : `${endpoint}${endpoint.includes('?') ? '&' : '?'}text=${encodeURIComponent(clean)}&to=${target}`
       const raw = await httpGetText(url)
-      try {
-        const parsed = JSON.parse(raw) as Record<string, unknown>
-        const out =
-          (typeof parsed.translatedText === 'string' && parsed.translatedText) ||
-          (typeof parsed.result === 'string' && parsed.result) ||
-          (typeof parsed.data === 'string' && parsed.data) ||
-          raw
-        return {
-          ok: true,
-          translatedText: out.trim(),
-          detectedDirection: direction,
-          providerLabel: '自定义翻译',
-        }
-      } catch {
-        return {
-          ok: true,
-          translatedText: raw.trim(),
-          detectedDirection: direction,
-          providerLabel: '自定义翻译',
-        }
+      let out = raw.trim()
+      if (/^[{[]/.test(out)) {
+        const parsed = JSON.parse(out) as Record<string, unknown>
+        const data = parsed.data as Record<string, unknown> | undefined
+        const candidate = parsed.translatedText ?? parsed.result ?? (typeof parsed.data === 'string' ? parsed.data : data?.translatedText)
+        if (parsed.error || parsed.success === false || typeof candidate !== 'string') throw new Error('自定义接口返回了错误或不支持的响应格式')
+        out = candidate.trim()
       }
+      if (!out || /^</.test(out)) throw new Error('自定义接口返回空内容或 HTML')
+      return { ok: true, translatedText: out, detectedDirection: direction, providerLabel: '自定义翻译' }
     } catch (err) {
       return {
         ok: false,
@@ -236,22 +222,24 @@ export async function translateText(
     }
   }
 
-  // Provider: Built-in
+  // Explicitly selected free providers never fall back to AI or other providers.
+  const provider = options.provider
+  if (!Object.prototype.hasOwnProperty.call(freeLabels, provider)) return { ok: false, translatedText: '', detectedDirection: direction, providerLabel: '翻译', error: '不支持的翻译源' }
   try {
-    const translated = await translateBuiltin(clean, target)
+    const translated = await translateBuiltin(clean, target, provider)
     return {
       ok: true,
       translatedText: translated,
       detectedDirection: direction,
-      providerLabel: '内置翻译',
+      providerLabel: freeLabels[provider],
     }
   } catch (err) {
     return {
       ok: false,
       translatedText: '',
       detectedDirection: direction,
-      providerLabel: '内置翻译',
-      error: err instanceof Error ? err.message : '翻译失败',
+      providerLabel: freeLabels[provider],
+      error: err instanceof Error ? err.message : String(err),
     }
   }
 }

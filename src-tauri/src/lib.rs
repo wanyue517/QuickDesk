@@ -14,6 +14,21 @@ use tauri::{
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
+use std::sync::{Mutex, atomic::{AtomicBool, Ordering}};
+use std::collections::HashMap;
+
+static AUTO_HIDE: AtomicBool = AtomicBool::new(false);
+static CENTER_ON_SHOW: AtomicBool = AtomicBool::new(true);
+#[derive(Default)]
+struct RegisteredShortcuts(Mutex<HashMap<String, String>>);
+
+#[tauri::command]
+fn apply_live_window_settings(app: AppHandle, state: State<SelectionWatcherState>, auto_hide: bool, center_on_show: bool, selection_enabled: bool) {
+    AUTO_HIDE.store(auto_hide, Ordering::Relaxed);
+    CENTER_ON_SHOW.store(center_on_show, Ordering::Relaxed);
+    state.set_enabled(selection_enabled);
+    if !selection_enabled { selection::hide_toolbar(&app); }
+}
 
 #[tauri::command]
 fn db_load_blob(state: State<DbState>, key: String) -> Result<Option<String>, String> {
@@ -153,20 +168,25 @@ async fn http_get_proxy(url: String) -> Result<String, String> {
 
 /// Built-in multi-source China-accessible translator (Bing/Edge -> Youdao -> MyMemory).
 #[tauri::command]
-async fn builtin_translate(text: String, target: String) -> Result<String, String> {
+async fn builtin_translate(text: String, target: String, provider: Option<String>) -> Result<String, String> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return Err("没有可翻译的内容".to_string());
     }
 
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(8))
+        .timeout(std::time::Duration::from_secs(4))
         .build()
         .map_err(|e| e.to_string())?;
 
     let is_zh = target == "zh";
+    let provider = provider.as_deref().unwrap_or("builtin");
+    if !matches!(provider, "builtin" | "edge" | "youdao" | "mymemory" | "google") {
+        return Err("不支持的翻译源".into());
+    }
 
-    // 1. Primary: Microsoft Edge / Bing Translator (direct in China, fast & accurate)
+    // Edge web endpoint (best effort, not an official supported API).
+    if matches!(provider, "builtin" | "edge") {
     if let Ok(auth_res) = client
         .get("https://edge.microsoft.com/translate/auth")
         .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
@@ -208,10 +228,12 @@ async fn builtin_translate(text: String, target: String) -> Result<String, Strin
         }
     }
 
-    // 2. Fallback 1: Youdao free translate API (direct in China)
+    }
+    // Youdao web endpoint.
+    if matches!(provider, "builtin" | "youdao") {
     if let Ok(yd_res) = client
         .get("https://fanyi.youdao.com/translate")
-        .query(&[("doctype", "json"), ("type", "AUTO"), ("i", trimmed)])
+        .query(&[("doctype", "json"), ("type", if is_zh { "EN2ZH_CN" } else { "ZH_CN2EN" }), ("i", trimmed)])
         .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
         .send()
         .await
@@ -240,7 +262,9 @@ async fn builtin_translate(text: String, target: String) -> Result<String, Strin
         }
     }
 
-    // 3. Fallback 2: MyMemory
+    }
+    // MyMemory public API.
+    if matches!(provider, "builtin" | "mymemory") {
     let langpair = if is_zh { "en|zh-CN" } else { "zh-CN|en" };
     if let Ok(mm_res) = client
         .get("https://api.mymemory.translated.net/get")
@@ -250,6 +274,7 @@ async fn builtin_translate(text: String, target: String) -> Result<String, Strin
     {
         if mm_res.status().is_success() {
             if let Ok(json) = mm_res.json::<serde_json::Value>().await {
+                if json.get("responseStatus").and_then(|v| v.as_i64()) == Some(200) {
                 if let Some(out) = json
                     .get("responseData")
                     .and_then(|v| v.get("translatedText"))
@@ -264,7 +289,24 @@ async fn builtin_translate(text: String, target: String) -> Result<String, Strin
         }
     }
 
-    Err("翻译服务暂不可用，请检查网络或切换为 AI 翻译".to_string())
+    }
+    }
+    // Google web endpoint (best effort; availability depends on network and provider).
+    if matches!(provider, "builtin" | "google") {
+        if let Ok(response) = client.get("https://translate.googleapis.com/translate_a/single")
+            .query(&[("client", "gtx"), ("sl", "auto"), ("tl", if is_zh { "zh-CN" } else { "en" }), ("dt", "t"), ("q", trimmed)])
+            .send().await {
+            if response.status().is_success() {
+                if let Ok(json) = response.json::<serde_json::Value>().await {
+                    if let Some(parts) = json.get(0).and_then(|v| v.as_array()) {
+                        let output = parts.iter().filter_map(|v| v.get(0).and_then(|v| v.as_str())).collect::<Vec<_>>().join("");
+                        if !output.trim().is_empty() { return Ok(output); }
+                    }
+                }
+            }
+        }
+    }
+    Err("所选翻译服务暂不可用，请检查网络、额度或切换翻译源".to_string())
 }
 
 #[tauri::command]
@@ -342,7 +384,10 @@ fn send_reminder_notification(app: AppHandle, title: String, body: String) -> Re
 }
 
 #[tauri::command]
-fn register_global_shortcut(app: AppHandle, id: String, accelerator: String) -> Result<(), String> {
+fn register_global_shortcut(app: AppHandle, registered: State<RegisteredShortcuts>, id: String, accelerator: String) -> Result<(), String> {
+    if !matches!(id.as_str(), "toggle_window" | "open_clipboard" | "open_ai") { return Err("未知快捷键".into()); }
+    let mut bindings = registered.0.lock().map_err(|_| "快捷键状态不可用".to_string())?;
+    if bindings.get(&id) == Some(&accelerator) { return Ok(()); }
     let app_clone = app.clone();
     let action_id = id.clone();
     app.global_shortcut()
@@ -358,7 +403,15 @@ fn register_global_shortcut(app: AppHandle, id: String, accelerator: String) -> 
                 show_and_navigate(&app_clone, "ai");
             }
         })
-        .map_err(|e| format!("快捷键 {accelerator} 注册失败（可能已被占用）：{e}"))
+        .map_err(|e| format!("快捷键 {accelerator} 注册失败（可能已被占用）：{e}"))?;
+    if let Some(old) = bindings.insert(id, accelerator.clone()) {
+        if let Err(err) = app.global_shortcut().unregister(old.as_str()) {
+            let _ = app.global_shortcut().unregister(accelerator.as_str());
+            if let Some((_, value)) = bindings.iter_mut().find(|(_, value)| **value == accelerator) { *value = old; }
+            return Err(err.to_string());
+        }
+    }
+    Ok(())
 }
 
 fn toggle_main_window(app: &AppHandle) {
@@ -366,6 +419,7 @@ fn toggle_main_window(app: &AppHandle) {
         if win.is_visible().unwrap_or(false) {
             let _ = win.hide();
         } else {
+            if CENTER_ON_SHOW.load(Ordering::Relaxed) { let _ = win.center(); }
             let _ = win.show();
             let _ = win.set_focus();
         }
@@ -374,6 +428,7 @@ fn toggle_main_window(app: &AppHandle) {
 
 fn show_and_navigate(app: &AppHandle, target: &str) {
     if let Some(win) = app.get_webview_window("main") {
+        if !win.is_visible().unwrap_or(false) && CENTER_ON_SHOW.load(Ordering::Relaxed) { let _ = win.center(); }
         let _ = win.show();
         let _ = win.set_focus();
         let _ = app.emit("quickdesk://navigate", target);
@@ -469,17 +524,14 @@ pub fn run() {
 
             let _ = build_tray(app.handle());
 
-            // Default global shortcut: Alt+Space (conflict-safe; errors reported via settings)
-            let handle = app.handle().clone();
-            let _ = app.global_shortcut().on_shortcut("Alt+Space", move |_app, _sc, event| {
-                if event.state() == ShortcutState::Pressed {
-                    toggle_main_window(&handle);
-                }
-            });
+            app.manage(RegisteredShortcuts::default());
 
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, WindowEvent::Focused(false)) && AUTO_HIDE.load(Ordering::Relaxed) {
+                let _ = window.hide();
+            }
             // PRD F01: Closing window hides to tray instead of exiting process
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
@@ -499,6 +551,7 @@ pub fn run() {
             http_get_proxy,
             builtin_translate,
             set_global_selection_enabled,
+            apply_live_window_settings,
             resize_selection_toolbar,
             hide_selection_toolbar,
             dispatch_selection_action,

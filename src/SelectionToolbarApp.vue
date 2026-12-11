@@ -11,7 +11,8 @@ import {
   Check,
   Loader2,
 } from 'lucide-vue-next'
-import { useDataStore } from '@/stores/useDataStore'
+import { useDataStore, createDefaultSettings } from '@/stores/useDataStore'
+import type { AppSettings } from '@/types/models'
 import { computeReminderPreset, type ReminderPresetKey } from '@/utils/dateUtils'
 import { translateText } from '@/services/translator'
 import { isTauriRuntime, nativeBridge } from '@/services/bridge'
@@ -30,6 +31,9 @@ const translateError = ref<string | null>(null)
 const copiedTranslation = ref(false)
 
 let unlistenCapture: (() => void) | null = null
+let unlistenSettings: (() => void) | null = null
+let settingsRevision = 0
+let translationRun = 0
 let resizeObserver: ResizeObserver | null = null
 
 const reminderPresets = computed(() => {
@@ -55,7 +59,7 @@ async function syncWindowToContent() {
   const targetH = Math.max(46, contentHeight + 6)
   try {
     const { invoke } = await import('@tauri-apps/api/core')
-    if (captureId.value !== id) return
+    if (captureId.value !== id || translationRun !== run) return
     await invoke('resize_selection_toolbar', { width: targetW, height: targetH, captureId: id })
   } catch {
     // ignore
@@ -115,6 +119,7 @@ async function runTranslate() {
   copiedTranslation.value = false
 
   const id = captureId.value
+  const run = ++translationRun
   const res = await translateText(capturedText.value, {
     provider: dataStore.settings.translationProvider,
     targetLang: dataStore.settings.translationTargetLang,
@@ -156,8 +161,6 @@ onMounted(async () => {
   document.body.style.background = 'transparent'
   window.addEventListener('keydown', onKeydown)
 
-  await dataStore.initialize()
-
   if (cardRef.value && typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(() => {
       void syncWindowToContent()
@@ -166,7 +169,13 @@ onMounted(async () => {
   }
 
   if (isTauriRuntime()) {
-    const { listen } = await import('@tauri-apps/api/event')
+    const { listen, emitTo } = await import('@tauri-apps/api/event')
+    unlistenSettings = await listen<{ settings: AppSettings; revision: number }>('quickdesk://settings-changed', ({ payload }) => {
+      if (payload.revision < settingsRevision) return
+      settingsRevision = payload.revision
+      dataStore.settings = { ...createDefaultSettings(), ...payload.settings }
+      dataStore.applyThemeAndDensity()
+    })
     unlistenCapture = await listen<{ text: string; above: boolean; captureId: number }>('quickdesk://selection-captured', (ev) => {
       capturedText.value = ev.payload.text
       toolbarAbove.value = ev.payload.above
@@ -176,12 +185,21 @@ onMounted(async () => {
       translating.value = false
       captureId.value = ev.payload.captureId
     })
+    // Read configuration only; the main window is the sole business-state writer.
+    const saved = await nativeBridge.loadStateBlob<{ settings?: Partial<AppSettings> }>('state_v1')
+    const separate = await nativeBridge.loadStateBlob<Partial<AppSettings>>('settings_v1')
+    if (settingsRevision === 0) {
+      dataStore.settings = { ...createDefaultSettings(), ...saved?.settings, ...separate }
+      dataStore.applyThemeAndDensity()
+    }
+    await emitTo('main', 'quickdesk://settings-request')
   }
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
   unlistenCapture?.()
+  unlistenSettings?.()
   resizeObserver?.disconnect()
 })
 </script>

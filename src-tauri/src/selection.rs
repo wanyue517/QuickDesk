@@ -325,7 +325,7 @@ mod win_impl {
                         bottom_y: start.1.max(end.1) + 10,
                     })));
                 }
-                return None;
+                // A nested control may expose an empty pattern while its parent owns the selection.
             }
             element = walker.GetParentElement(&element).ok()?;
         }
@@ -351,7 +351,12 @@ mod win_impl {
         if available_height(placement) < (BAR_HEIGHT * scale).round() as i32 {
             placement.above = false;
         }
-        (available_height(placement) >= (BAR_HEIGHT * scale).round() as i32).then_some(placement)
+        if available_height(placement) < (BAR_HEIGHT * scale).round() as i32 {
+            // Full-height selections: anchor to the work-area edge instead of suppressing the toolbar.
+            placement.anchor.top_y = work.top + (BAR_HEIGHT * scale).ceil() as i32 + 4;
+            placement.above = true;
+        }
+        Some(placement)
     }
 
     fn available_height(placement: Placement) -> i32 {
@@ -439,8 +444,8 @@ mod win_impl {
                     let _ = app.run_on_main_thread(move || {
                         if INPUT_GENERATION.load(Ordering::Relaxed) == generation {
                             ACTIVE.store(false, Ordering::Relaxed);
+                            hide_window(&win);
                         }
-                        hide_window(&win);
                     });
                 }
                 HookSignal::Capture { start, end, foreground, generation } => {
@@ -448,11 +453,15 @@ mod win_impl {
                         continue;
                     }
                     // The low-level hook runs before the source receives mouse-up.
-                    thread::sleep(Duration::from_millis(50));
-                    if !is_current(generation, foreground) {
-                        continue;
+                    let mut selection = None;
+                    for delay in [15, 30, 55, 90] {
+                        thread::sleep(Duration::from_millis(delay));
+                        if !is_current(generation, foreground) { break; }
+                        selection = unsafe { read_selection(automation, start, end) }
+                            .or_else(|| if start != end { unsafe { read_selection(automation, end, start) } } else { None });
+                        if selection.is_some() { break; }
                     }
-                    let selection = unsafe { read_selection(automation, start, end) };
+                    if !is_current(generation, foreground) { continue; }
                     let win = win.clone();
                     let _ = app.run_on_main_thread(move || {
                         if !is_current(generation, foreground) {

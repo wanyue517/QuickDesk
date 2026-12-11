@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { TooltipProvider } from 'reka-ui'
 import { Loader2 } from 'lucide-vue-next'
 
@@ -28,6 +28,7 @@ import { useDataStore } from '@/stores/useDataStore'
 import { isImeComposing } from '@/utils/ime'
 import { isTauriRuntime, nativeBridge } from '@/services/bridge'
 import { checkForAppUpdate } from '@/services/updater'
+import type { AppSettings } from '@/types/models'
 import { splitTextToTodos } from '@/utils/taskSplitter'
 import { formatReminderDisplay } from '@/utils/dateUtils'
 
@@ -38,6 +39,42 @@ const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 80
 let dragLeaveTimer: ReturnType<typeof setTimeout> | null = null
 let reminderInterval: ReturnType<typeof setInterval> | null = null
 const unlistenFns: Array<() => void> = []
+let updateInterval: ReturnType<typeof setInterval> | null = null
+let lastUpdateCheck = 0
+let notifiedVersion = ''
+let settingsQueue: Promise<void> = Promise.resolve()
+let settingsRevision = 0
+
+function publishSettings() {
+  if (!dataStore.initialized) return
+  const settings = JSON.parse(JSON.stringify(dataStore.settings)) as AppSettings
+  const revision = ++settingsRevision
+  settingsQueue = settingsQueue.catch(() => {}).then(async () => {
+    if (isTauriRuntime()) {
+      const { emitTo } = await import('@tauri-apps/api/event')
+      await emitTo('selection-toolbar', 'quickdesk://settings-changed', { settings, revision })
+      const { invoke } = await import('@tauri-apps/api/core')
+      await invoke('apply_live_window_settings', { autoHide: settings.autoHideOnBlur, centerOnShow: settings.windowPosition === 'center', selectionEnabled: settings.globalSelectionEnabled })
+    }
+    await nativeBridge.saveStateBlob('settings_v1', settings)
+  }).catch((err) => { console.error('QuickDesk settings sync failed', err); appStore.showToast('设置同步失败，请重试', { variant: 'destructive' }) })
+}
+
+watch(() => dataStore.settings, publishSettings, { deep: true, flush: 'sync' })
+
+async function autoCheckUpdate() {
+  if (!isTauriRuntime() || Date.now() - lastUpdateCheck < 60_000) return
+  lastUpdateCheck = Date.now()
+  const update = await checkForAppUpdate(true)
+  if (update && notifiedVersion !== update.version) {
+    notifiedVersion = update.version
+    appStore.showToast(`发现新版本 v${update.version}`, {
+      variant: 'info', duration: 8000,
+      action: { label: '立即更新', onClick: () => appStore.openSettings('about') },
+    })
+  }
+}
+function onOnline() { lastUpdateCheck = 0; void autoCheckUpdate() }
 
 function onResize() {
   viewportWidth.value = window.innerWidth
@@ -175,6 +212,7 @@ function onGlobalContextMenu(e: MouseEvent) {
 function onVisibilityChange() {
   if (document.visibilityState === 'visible') {
     dataStore.checkOverdueReminders()
+    void autoCheckUpdate()
   }
 }
 
@@ -182,6 +220,7 @@ async function setupTauriListeners() {
   if (!isTauriRuntime()) return
   try {
     const { listen } = await import('@tauri-apps/api/event')
+    unlistenFns.push(await listen('quickdesk://settings-request', publishSettings))
     unlistenFns.push(
       await listen<string>('quickdesk://navigate', (event) => {
         const dest = event.payload
@@ -276,29 +315,19 @@ onMounted(async () => {
   await dataStore.initialize()
   await setupTauriListeners()
 
+  publishSettings()
   if (isTauriRuntime()) {
-    try {
-      const { invoke } = await import('@tauri-apps/api/core')
-      await invoke('set_global_selection_enabled', {
-        enabled: dataStore.settings.globalSelectionEnabled,
-      })
-    } catch {
-      // ignore
+    await nativeBridge.setAlwaysOnTop(dataStore.settings.alwaysOnTop)
+    for (const shortcut of dataStore.settings.shortcuts) {
+      const result = await nativeBridge.registerShortcut(shortcut.id, shortcut.accelerator)
+      shortcut.status = result.ok ? 'ok' : 'conflict'
+      shortcut.conflictMessage = result.ok ? undefined : result.error
     }
   }
-
-  void checkForAppUpdate(true).then((update) => {
-    if (update) {
-      appStore.showToast(`发现新版本 v${update.version}`, {
-        variant: 'info',
-        duration: 8000,
-        action: {
-          label: '立即更新',
-          onClick: () => appStore.openSettings('about'),
-        },
-      })
-    }
-  })
+  void autoCheckUpdate()
+  updateInterval = setInterval(() => { void autoCheckUpdate() }, 15 * 60_000)
+  window.addEventListener('online', onOnline)
+  window.addEventListener('focus', autoCheckUpdate)
 
   reminderInterval = setInterval(() => {
     dataStore.checkOverdueReminders()
@@ -315,6 +344,9 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onVisibilityChange)
   if (dragLeaveTimer) clearTimeout(dragLeaveTimer)
   if (reminderInterval) clearInterval(reminderInterval)
+  if (updateInterval) clearInterval(updateInterval)
+  window.removeEventListener('online', onOnline)
+  window.removeEventListener('focus', autoCheckUpdate)
   unlistenFns.forEach((fn) => fn())
 })
 </script>

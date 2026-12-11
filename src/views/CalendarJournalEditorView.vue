@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { CheckCircle2, Circle, PanelLeftClose, PanelLeftOpen, RotateCcw, Sparkles, Trash2, X } from 'lucide-vue-next'
+import { CheckCircle2, Circle, Copy, PanelLeftClose, PanelLeftOpen, RotateCcw, Sparkles, Trash2, X } from 'lucide-vue-next'
 import PageHeader from '@/components/common/PageHeader.vue'
 import EmptyErrorState from '@/components/common/EmptyErrorState.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
@@ -11,6 +11,8 @@ import QdPopover from '@/components/ui/QdPopover.vue'
 import { useAppStore } from '@/stores/useAppStore'
 import { useDataStore } from '@/stores/useDataStore'
 import { formatChineseDateHeading } from '@/utils/dateUtils'
+import { formatJournalClipboard } from '@/utils/journalClipboard'
+import { nativeBridge } from '@/services/bridge'
 import type { CalendarJournalDay } from '@/types/models'
 
 const props = withDefaults(
@@ -75,6 +77,14 @@ watch(
 )
 
 onMounted(() => resizeAllDayTextareas())
+
+async function copyJournal() {
+  if (!journal.value?.days.length) return
+  const ok = await nativeBridge.writeClipboardText(formatJournalClipboard(journal.value.days))
+  appStore.showToast(ok ? '已复制全部记事内容' : '复制失败，请重试', {
+    variant: ok ? 'success' : 'destructive',
+  })
+}
 
 function saveTitle() {
   if (!journal.value) return
@@ -159,6 +169,17 @@ function deleteJournal() {
         </QdTooltip>
       </template>
       <template #actions>
+        <QdButton
+          v-if="journal"
+          variant="ghost"
+          size="icon"
+          title="复制全部记事内容"
+          aria-label="复制全部记事内容"
+          :disabled="journal.days.length === 0"
+          @click="copyJournal"
+        >
+          <Copy class="w-4 h-4 text-muted-foreground" :stroke-width="1.75" />
+        </QdButton>
         <QdButton
           v-if="journal"
           variant="ghost"

@@ -21,6 +21,8 @@ import {
   todayLocalDate,
 } from '@/utils/dateUtils'
 import { cn } from '@/utils/cn'
+import { formatJournalClipboard } from '@/utils/journalClipboard'
+import { nativeBridge } from '@/services/bridge'
 
 type RangePresetMode = 'week' | 'month' | 'custom'
 
@@ -120,13 +122,21 @@ function removeJournal(journal: CalendarJournal) {
 function journalContextMenu(): ContextActionItem[] {
   return [
     { id: 'open', label: '打开编辑' },
+    { id: 'copy', label: '复制全部内容' },
     { id: 'delete', label: '删除', destructive: true, dividerBefore: true },
   ]
 }
 
-function handleContextAction(journal: CalendarJournal, actionId: string) {
+async function handleContextAction(journal: CalendarJournal, actionId: string) {
   if (actionId === 'open') {
     appStore.openCalendarJournal(journal.id)
+  } else if (actionId === 'copy') {
+    if (!journal.days.length) {
+      appStore.showToast('当前没有可复制的日期', { variant: 'info' })
+      return
+    }
+    const ok = await nativeBridge.writeClipboardText(formatJournalClipboard(journal.days))
+    appStore.showToast(ok ? '已复制全部记事内容' : '复制失败，请重试', { variant: ok ? 'success' : 'destructive' })
   } else if (actionId === 'delete') {
     removeJournal(journal)
   }

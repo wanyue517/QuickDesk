@@ -88,14 +88,17 @@ jobs:
           $assets = @(Get-ChildItem dist -Recurse -File)
           $fonts = @($assets | Where-Object { $_.Extension -in '.woff2','.woff','.ttf','.otf' })
           $assetBytes = ($assets | Measure-Object Length -Sum).Sum
-          $fontBytes = ($fonts | Measure-Object Length -Sum).Sum
+          $fontBytes = [long](($fonts | Measure-Object Length -Sum).Sum)
+          if ($fonts | Where-Object { $_.Name -match "PingFang" }) { throw "Unexpected bundled PingFang font" }
+          Write-Host "Frontend assets: $assetBytes bytes; font assets: $fontBytes bytes"
           $exe = Get-Item src-tauri/target/release/quickdesk.exe
+          Write-Host "Application executable: $($exe.Length) bytes"
           "## Distribution size (MiB)" >> $env:GITHUB_STEP_SUMMARY
           "- Frontend assets: $([math]::Round($assetBytes / 1MB, 2))" >> $env:GITHUB_STEP_SUMMARY
           "- Font files: $([math]::Round($fontBytes / 1MB, 2))" >> $env:GITHUB_STEP_SUMMARY
           "- Application executable (includes embedded frontend): $([math]::Round($exe.Length / 1MB, 2))" >> $env:GITHUB_STEP_SUMMARY
           $fonts | ForEach-Object { "- $($_.Name): $([math]::Round($_.Length / 1MB, 2))" >> $env:GITHUB_STEP_SUMMARY }
-          Get-ChildItem src-tauri/target/release/bundle -Recurse -File | Where-Object { $_.Extension -in '.exe','.msi' } | ForEach-Object { "- $($_.Name): $([math]::Round($_.Length / 1MB, 2))" >> $env:GITHUB_STEP_SUMMARY }
+          Get-ChildItem src-tauri/target/release/bundle -Recurse -File | Where-Object { $_.Extension -in '.exe','.msi' } | ForEach-Object { Write-Host "Installer $($_.Name): $($_.Length) bytes"; "- $($_.Name): $([math]::Round($_.Length / 1MB, 2))" >> $env:GITHUB_STEP_SUMMARY }
 
       - name: Generate latest.json for in-place auto-updater
         if: steps.release.outputs.publish == 'true'

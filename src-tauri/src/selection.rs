@@ -84,7 +84,7 @@ mod win_impl {
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
     use windows_sys::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        CreateRectRgn, DeleteObject, GetWindowRgnBox, SetWindowRgn, GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -97,8 +97,7 @@ mod win_impl {
 
     const BAR_WIDTH: f64 = 392.0;
     const BAR_HEIGHT: f64 = 46.0;
-    // Reserve the same maximum expansion geometry for every capture so that
-    // opening/closing a panel can never shift the primary row on screen.
+    // A fixed native surface is clipped to the visible content, rather than resized.
     const MAX_PANEL_HEIGHT: f64 = 236.0;
     const MAX_TEXT_BYTES: usize = 8000;
 
@@ -168,12 +167,22 @@ mod win_impl {
         }
     }
 
-    fn inside_visible_toolbar(point: (i32, i32)) -> bool {
-        let hwnd = TOOLBAR_HWND.load(Ordering::Relaxed) as isize as HWND;
+    fn visible_hit(hwnd: HWND, point: (i32, i32)) -> bool {
         if hwnd.is_null() { return false; }
         let mut rect: RECT = unsafe { std::mem::zeroed() };
-        (unsafe { IsWindowVisible(hwnd) != 0 && GetWindowRect(hwnd, &mut rect) != 0 })
-            && point.0 >= rect.left && point.0 < rect.right && point.1 >= rect.top && point.1 < rect.bottom
+        let mut region: RECT = unsafe { std::mem::zeroed() };
+        if unsafe { IsWindowVisible(hwnd) == 0 || GetWindowRect(hwnd, &mut rect) == 0 || GetWindowRgnBox(hwnd, &mut region) == 0 } {
+            return false;
+        }
+        // Only the native clipped area can intercept mouse actions. The unused
+        // portion of the fixed-size WebView must behave like the source app.
+        let x = point.0 - rect.left;
+        let y = point.1 - rect.top;
+        x >= region.left && x < region.right && y >= region.top && y < region.bottom
+    }
+
+    fn inside_visible_toolbar(point: (i32, i32)) -> bool {
+        visible_hit(TOOLBAR_HWND.load(Ordering::Relaxed) as isize as HWND, point)
     }
 
     unsafe extern "system" fn mouse_hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARAM) -> LRESULT {
@@ -230,16 +239,6 @@ mod win_impl {
         CallNextHookEx(std::ptr::null_mut(), n_code, w_param, l_param)
     }
 
-    fn point_in_toolbar(win: &WebviewWindow, point: (i32, i32)) -> bool {
-        let Ok(hwnd) = win.hwnd() else { return false };
-        let mut rect = unsafe { std::mem::zeroed() };
-        unsafe {
-            IsWindowVisible(hwnd.0) != 0 && GetWindowRect(hwnd.0, &mut rect) != 0
-                && point.0 >= rect.left && point.0 < rect.right
-                && point.1 >= rect.top && point.1 < rect.bottom
-        }
-    }
-
     unsafe extern "system" fn toolbar_subclass(
         hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM, _: usize, _: usize,
     ) -> LRESULT {
@@ -275,8 +274,6 @@ mod win_impl {
         SafeArrayAccessData(array.0, &mut data).ok()?;
         let mut nearest = None;
         let mut nearest_distance = i32::MAX;
-        let mut top_y = i32::MAX;
-        let mut bottom_y = i32::MIN;
         for rect in std::slice::from_raw_parts(data.cast::<f64>(), count as usize).chunks_exact(4) {
             if !rect.iter().all(|value| value.is_finite()) || rect[2] <= 0.0 || rect[3] <= 0.0 {
                 continue;
@@ -285,16 +282,14 @@ mod win_impl {
             let right = (rect[0] + rect[2]).ceil() as i32;
             let top = rect[1].floor() as i32;
             let bottom = (rect[1] + rect[3]).ceil() as i32;
-            top_y = top_y.min(top);
-            bottom_y = bottom_y.max(bottom);
             let delta = distance(end, (end.0.clamp(left, right), end.1.clamp(top, bottom)));
             if delta < nearest_distance {
                 nearest_distance = delta;
-                nearest = Some((rect[0] + rect[2] / 2.0).round() as i32);
+                nearest = Some(SelectionAnchor { center_x: end.0.clamp(left, right), top_y: top, bottom_y: bottom });
             }
         }
         let _ = SafeArrayUnaccessData(array.0);
-        Some(SelectionAnchor { center_x: nearest?, top_y, bottom_y })
+        nearest
     }
 
     fn process_id(hwnd: isize) -> u32 {
@@ -332,10 +327,10 @@ mod win_impl {
                             if bytes > MAX_TEXT_BYTES { return None; }
                             if let Some(bounds) = text_anchor(&range, end) {
                                 anchor = Some(match anchor {
-                                    Some(old) => SelectionAnchor {
-                                        center_x: old.center_x,
-                                        top_y: old.top_y.min(bounds.top_y),
-                                        bottom_y: old.bottom_y.max(bounds.bottom_y),
+                                    Some(old) => {
+                                        let old_distance = distance(end, (old.center_x, end.1.clamp(old.top_y, old.bottom_y)));
+                                        let new_distance = distance(end, (bounds.center_x, end.1.clamp(bounds.top_y, bounds.bottom_y)));
+                                        if new_distance < old_distance { bounds } else { old }
                                     },
                                     None => bounds,
                                 });
@@ -346,8 +341,8 @@ mod win_impl {
                     if !parts.is_empty() {
                         return Some((parts.join("\n").trim().to_string(), anchor.unwrap_or(SelectionAnchor {
                             center_x: end.0,
-                            top_y: start.1.min(end.1) - 10,
-                            bottom_y: start.1.max(end.1) + 10,
+                            top_y: end.1 - 10,
+                            bottom_y: end.1 + 10,
                         })));
                     }
                 }
@@ -409,61 +404,88 @@ mod win_impl {
         };
         let scale = win.monitor_from_point(point.x as f64, point.y as f64)
             .ok().flatten().map_or(1.0, |monitor| monitor.scale_factor());
-        Some(Placement { anchor, work, scale, above: false })
+        Some(choose_placement(anchor, work, scale))
     }
 
-    fn toolbar_rect(placement: Placement, _logical_w: f64, logical_h: f64) -> (i32, i32, i32, i32) {
-        let Placement { anchor, work, scale, .. } = placement;
-        let gap = (2.0 * scale).round() as i32;
+    fn choose_placement(anchor: SelectionAnchor, work: RECT, scale: f64) -> Placement {
+        let gap = (4.0 * scale).round() as i32;
+        let max_h = (MAX_PANEL_HEIGHT * scale).round() as i32;
+        let above_space = anchor.top_y.saturating_sub(gap).min(work.bottom) - work.top;
+        let below_space = work.bottom - anchor.bottom_y.saturating_add(gap).max(work.top);
+        // Prefer the conventional above-selection bar; flip below when it has
+        // more useful room. Both choices are based on the selected line only.
+        let above = above_space >= max_h || (below_space < max_h && above_space >= below_space);
+        Placement { anchor, above, work, scale }
+    }
+
+    fn surface_rect(p: Placement) -> (i32, i32, i32, i32) {
+        let Placement { anchor, above, work, scale } = p;
+        let gap = (4.0 * scale).round() as i32;
         let screen_h = (work.bottom - work.top).max(1);
+        let bar_h = ((BAR_HEIGHT * scale).round() as i32).clamp(1, screen_h);
+        let max_h = ((MAX_PANEL_HEIGHT * scale).round() as i32).clamp(bar_h, screen_h);
         let w = ((BAR_WIDTH * scale).round() as i32).clamp(1, (work.right - work.left).max(1));
-        let reserve = ((MAX_PANEL_HEIGHT * scale).round() as i32).clamp(1, screen_h);
-        let h = ((logical_h * scale).round() as i32).clamp(1, reserve);
         let x = (anchor.center_x - w / 2).clamp(work.left, work.right - w);
-        // Prefer below the selection. Near the bottom, place the complete future
-        // panel above it if possible. In either case expansion goes DOWN only.
-        let below = anchor.bottom_y.saturating_add(gap);
-        let above = anchor.top_y.saturating_sub(gap).saturating_sub(reserve);
-        let y = if below <= work.bottom - reserve { below }
-            else if above >= work.top { above }
-            else { below.clamp(work.top, work.bottom - reserve) }
-            .clamp(work.top, work.bottom - reserve);
-        (x, y, w, h)
+        if above {
+            let bottom = anchor.top_y.saturating_sub(gap).clamp(work.top + bar_h, work.bottom);
+            let h = (bottom - work.top).clamp(bar_h, max_h);
+            (x, bottom - h, w, h)
+        } else {
+            let top = anchor.bottom_y.saturating_add(gap).clamp(work.top, work.bottom - bar_h);
+            let h = (work.bottom - top).clamp(bar_h, max_h);
+            (x, top, w, h)
+        }
     }
 
-    fn position_toolbar(
-        win: &WebviewWindow, placement: Placement, logical_w: f64, logical_h: f64, show: bool,
-    ) -> Result<(), String> {
-        let (x, y, w, h) = toolbar_rect(placement, logical_w, logical_h);
+    // The window and WebView keep the same dimensions for this capture.
+    // Only the rectangular visible/hit-test region changes with panel mode.
+    fn clip_rect(p: Placement, logical_h: f64) -> RECT {
+        let (_, _, w, surface_h) = surface_rect(p);
+        let h = ((logical_h * p.scale).round() as i32).clamp(1, surface_h);
+        let top = if p.above { surface_h - h } else { 0 };
+        RECT { left: 0, top, right: w, bottom: top + h }
+    }
+
+    fn apply_clip(win: &WebviewWindow, placement: Placement, logical_h: f64) -> Result<(), String> {
         let hwnd = win.hwnd().map_err(|err| err.to_string())?;
-        let flags = SWP_NOACTIVATE | if show { SWP_SHOWWINDOW } else { SWP_NOZORDER | if unsafe { IsWindowVisible(hwnd.0) != 0 } { SWP_NOMOVE } else { 0 } };
-        // Repeated requests for an identical visible rectangle should not
-        // trigger another native resize or WebView repaint.
-        if !show {
-            let mut rect: RECT = unsafe { std::mem::zeroed() };
-            if unsafe { GetWindowRect(hwnd.0, &mut rect) != 0 }
-                && rect.left == x && rect.top == y && rect.right == x + w && rect.bottom == y + h {
-                return Ok(());
-            }
+        let rect = clip_rect(placement, logical_h);
+        let mut previous: RECT = unsafe { std::mem::zeroed() };
+        if unsafe { GetWindowRgnBox(hwnd.0, &mut previous) } != 0
+            && previous.left == rect.left && previous.top == rect.top
+            && previous.right == rect.right && previous.bottom == rect.bottom {
+            return Ok(());
         }
-        if unsafe { SetWindowPos(hwnd.0, HWND_TOPMOST, x, y, w, h, flags) } == 0 {
+        let region = unsafe { CreateRectRgn(rect.left, rect.top, rect.right, rect.bottom) };
+        if region.is_null() { return Err("无法创建划词窗口可见区域".into()); }
+        if unsafe { SetWindowRgn(hwnd.0, region, 1) } == 0 {
+            // Windows owns the region only after a successful SetWindowRgn.
+            unsafe { DeleteObject(region); }
             return Err(std::io::Error::last_os_error().to_string());
         }
         Ok(())
     }
 
-    pub fn resize_and_reposition(app: &AppHandle, logical_w: f64, logical_h: f64, capture_id: u64) -> Result<(), String> {
+    fn prepare_surface(win: &WebviewWindow, placement: Placement) -> Result<(), String> {
+        let hwnd = win.hwnd().map_err(|err| err.to_string())?;
+        let (x, y, w, h) = surface_rect(placement);
+        // Reset the old clip while hidden; moving/resizing is only done here.
+        unsafe { SetWindowRgn(hwnd.0, std::ptr::null_mut(), 0); }
+        if unsafe { SetWindowPos(hwnd.0, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE) } == 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        apply_clip(win, placement, BAR_HEIGHT)
+    }
+
+    pub fn resize_and_reposition(app: &AppHandle, _logical_w: f64, logical_h: f64, capture_id: u64) -> Result<(), String> {
         let capture = *CAPTURE.lock().unwrap();
         if let (Some(capture), Some(win)) = (capture, app.get_webview_window("selection-toolbar")) {
-            if capture.id != capture_id {
-                return Ok(());
-            }
+            if capture.id != capture_id || !is_generation_current(capture.id) { return Ok(()); }
             let hwnd = win.hwnd().map_err(|err| err.to_string())?;
-            let show = unsafe { IsWindowVisible(hwnd.0) == 0 };
-            // Once selection has been captured, source focus is no longer a
-            // layout condition. Only a newer input/dismiss may invalidate it.
-            if is_generation_current(capture.id) {
-                position_toolbar(&win, capture.placement, logical_w, logical_h, show)?;
+            apply_clip(&win, capture.placement, logical_h)?;
+            if unsafe { IsWindowVisible(hwnd.0) == 0 } {
+                if unsafe { SetWindowPos(hwnd.0, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW) } == 0 {
+                    return Err(std::io::Error::last_os_error().to_string());
+                }
             }
         }
         Ok(())
@@ -505,10 +527,7 @@ mod win_impl {
         let Some(win) = app.get_webview_window("selection-toolbar") else { return };
         while let Ok(signal) = rx.recv() {
             match signal {
-                HookSignal::Dismiss { point, generation } => {
-                    if point.is_some_and(|point| point_in_toolbar(&win, point)) {
-                        continue;
-                    }
+                HookSignal::Dismiss { point: _, generation } => {
                     let win = win.clone();
                     let _ = app.run_on_main_thread(move || {
                         let older_capture = CAPTURE.lock().unwrap().as_ref().is_some_and(|capture| capture.id < generation);
@@ -547,7 +566,7 @@ mod win_impl {
                         // Position the hidden window first. The webview shows it when
                         // the new toolbar has rendered and its size is known.
                         hide_window(&win);
-                        if position_toolbar(&win, placement, BAR_WIDTH, BAR_HEIGHT, false).is_ok() {
+                        if prepare_surface(&win, placement).is_ok() {
                             *CAPTURE.lock().unwrap() = Some(ToolbarCapture { placement, id: generation });
                             let _ = win.emit("quickdesk://selection-captured", GlobalSelectionPayload {
                                 text,
@@ -611,44 +630,41 @@ mod win_impl {
     #[cfg(test)]
     mod tests {
         use super::*;
-        fn placement(above: bool, top: i32, bottom: i32, scale: f64) -> Placement {
-            Placement {
-                anchor: SelectionAnchor { center_x: 100, top_y: top, bottom_y: bottom },
-                above,
-                work: RECT { left: 0, top: 0, right: 1920, bottom: 1040 },
-                scale,
-            }
-        }
+        fn work() -> RECT { RECT { left: -1920, top: 0, right: 0, bottom: 1040 } }
         #[test]
-        fn expanded_panel_is_not_clipped_by_selection_gap() {
-            for p in [placement(true, 48, 1020, 1.0), placement(false, 20, 1010, 1.0), placement(true, 50, 1000, 1.5)] {
-                let (x, y, w, h) = toolbar_rect(p, BAR_WIDTH, MAX_PANEL_HEIGHT);
-                assert_eq!(h, (MAX_PANEL_HEIGHT * p.scale).round() as i32);
-                assert!(x >= 0 && y >= 0 && x + w <= 1920 && y + h <= 1040);
-                let (bar_x, bar_y, bar_w, bar_h) = toolbar_rect(p, BAR_WIDTH, BAR_HEIGHT);
-                assert_eq!((x, w), (bar_x, bar_w));
-                assert_eq!(y, bar_y);
-                assert!(bar_h <= h);
-            }
-        }
-        #[test]
-        fn reminder_translation_and_collapse_keep_same_anchor() {
+        fn primary_bar_stays_next_to_selection_and_never_moves() {
             for scale in [1.0, 1.25, 1.5, 2.0] {
-                for above in [true, false] {
-                    for (top, bottom) in [(10, 40), (510, 550), (980, 1030), (0, 1040)] {
-                        let p = placement(above, top, bottom, scale);
-                        let (bx, by, bw, bh) = toolbar_rect(p, BAR_WIDTH, BAR_HEIGHT);
-                        for height in [83.0, MAX_PANEL_HEIGHT, BAR_HEIGHT] {
-                            let (x, y, w, h) = toolbar_rect(p, BAR_WIDTH, height);
-                            assert_eq!((x, w), (bx, bw));
-                            assert_eq!(y, by);
-                            assert!(bh <= h);
-                            assert!(x >= 0 && y >= 0 && x + w <= 1920 && y + h <= 1040);
-                        }
+                for (top, bottom) in [(5, 25), (300, 320), (510, 550), (990, 1030)] {
+                    let anchor = SelectionAnchor { center_x: -700, top_y: top, bottom_y: bottom };
+                    let p = choose_placement(anchor, work(), scale);
+                    let (x, y, w, h) = surface_rect(p);
+                    let bar = clip_rect(p, BAR_HEIGHT);
+                    let gap = (4.0 * scale).round() as i32;
+                    if p.above { assert_eq!(y + bar.bottom, top - gap); }
+                    else { assert_eq!(y + bar.top, bottom + gap); }
+                    for height in [83.0, MAX_PANEL_HEIGHT, BAR_HEIGHT] {
+                        let clip = clip_rect(p, height);
+                        assert_eq!(clip.left, bar.left);
+                        assert_eq!(clip.right, bar.right);
+                        if p.above { assert_eq!(clip.bottom, bar.bottom); }
+                        else { assert_eq!(clip.top, bar.top); }
+                        assert!(clip.top >= 0 && clip.bottom <= h);
                     }
+                    assert!(x >= -1920 && y >= 0 && x + w <= 0 && y + h <= 1040);
                 }
             }
         }
+        #[test]
+        fn short_work_area_clips_panel_without_moving_primary_bar() {
+            let work = RECT { left: 0, top: 0, right: 800, bottom: 210 };
+            let p = choose_placement(SelectionAnchor { center_x: 400, top_y: 95, bottom_y: 115 }, work, 1.0);
+            let (_, y, _, h) = surface_rect(p);
+            let bar = clip_rect(p, BAR_HEIGHT);
+            let panel = clip_rect(p, MAX_PANEL_HEIGHT);
+            assert!(h < MAX_PANEL_HEIGHT as i32);
+            assert!(y >= 0 && y + h <= 210);
+            if p.above { assert_eq!(bar.bottom, panel.bottom); }
+            else { assert_eq!(bar.top, panel.top); }
+        }
     }
-
 }

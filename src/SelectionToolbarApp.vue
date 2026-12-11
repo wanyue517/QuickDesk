@@ -22,6 +22,7 @@ const dataStore = useDataStore()
 const capturedText = ref('')
 const panelMode = ref<'bar' | 'reminder' | 'translate'>('bar')
 const captureId = ref<number | null>(null)
+const toolbarAbove = ref(true)
 const translating = ref(false)
 const translatedText = ref('')
 const translateMeta = ref('')
@@ -196,6 +197,7 @@ onMounted(async () => {
       translationRun++
       lastSize = ''
       capturedText.value = ev.payload.text
+      toolbarAbove.value = ev.payload.above
       panelMode.value = 'bar'
       translatedText.value = ''
       translateError.value = null
@@ -224,8 +226,9 @@ onBeforeUnmount(() => {
 <template>
   <div class="relative w-full h-full bg-transparent select-none overflow-hidden">
     <div
-      class="absolute inset-x-0.5 top-0.5 flex flex-col rounded-[12px] bg-popover text-popover-foreground border border-border shadow-md overflow-hidden"
-      :style="{ height: panelMode === 'bar' ? '42px' : 'calc(100% - 4px)' }"
+      class="absolute inset-x-0.5 flex rounded-[12px] bg-popover text-popover-foreground border border-border shadow-md overflow-hidden"
+      :class="toolbarAbove ? 'bottom-0.5 flex-col-reverse' : 'top-0.5 flex-col'"
+      :style="{ height: `min(${PANEL_HEIGHT[panelMode] - 4}px, calc(100% - 4px))` }"
     >
       <!-- The action row stays attached to the selection-facing edge. -->
       <div class="h-10 shrink-0 px-1.5 py-1 flex items-center gap-0.5" @mousedown.prevent>
@@ -291,7 +294,8 @@ onBeforeUnmount(() => {
       <!-- Downward Expanding Quick Reminder Presets -->
       <div
         v-if="panelMode === 'reminder'"
-        class="flex-1 min-h-0 overflow-hidden border-t border-border bg-popover"
+        class="flex-1 min-h-0 overflow-hidden border-border bg-popover"
+        :class="toolbarAbove ? 'border-b' : 'border-t'"
       >
         <div class="h-full min-h-0 px-2 py-1 grid grid-cols-5 gap-1 items-center overflow-y-auto">
         <button
@@ -310,7 +314,8 @@ onBeforeUnmount(() => {
       <!-- Downward Expanding Translation Panel (seamless popover background, auto-fit height) -->
       <div
         v-if="panelMode === 'translate'"
-        class="flex-1 min-h-0 overflow-hidden border-t border-border bg-popover"
+        class="flex-1 min-h-0 overflow-hidden border-border bg-popover"
+        :class="toolbarAbove ? 'border-b' : 'border-t'"
       >
         <div class="h-full min-h-0 flex flex-col px-3 py-2.5 gap-2 overflow-hidden">
         <div v-if="translating" class="flex-1 flex items-center justify-center gap-2 text-[13px] text-muted-foreground">

@@ -19,7 +19,6 @@ import { isTauriRuntime, nativeBridge } from '@/services/bridge'
 
 const dataStore = useDataStore()
 
-const cardRef = ref<HTMLElement | null>(null)
 const capturedText = ref('')
 const panelMode = ref<'bar' | 'reminder' | 'translate'>('bar')
 const captureId = ref<number | null>(null)
@@ -34,11 +33,13 @@ let unlistenCapture: (() => void) | null = null
 let unlistenSettings: (() => void) | null = null
 let settingsRevision = 0
 let translationRun = 0
-let resizeObserver: ResizeObserver | null = null
 let resizeScheduled = false
 let resizeBusy = false
 let resizeDirty = false
 let lastSize = ''
+// Shared with native BAR_WIDTH/BAR_HEIGHT. Only mode changes resize the window.
+const TOOLBAR_WIDTH = 392
+const PANEL_HEIGHT = { bar: 46, reminder: 96, translate: 236 } as const
 
 const reminderPresets = computed(() => {
   const opts = {
@@ -67,12 +68,10 @@ async function syncWindowToContent() {
   resizeDirty = false
   try {
     await nextTick()
-    const el = cardRef.value
     const id = captureId.value
-    if (!el || id === null) return
-    // Measure the natural card, independent of the current native window height.
-    const width = Math.max(348, Math.ceil(el.offsetWidth) + 4)
-    const height = Math.max(46, Math.ceil(el.offsetHeight) + 4)
+    if (id === null) return
+    const width = TOOLBAR_WIDTH
+    const height = PANEL_HEIGHT[panelMode.value]
     const key = `${id}:${width}:${height}`
     if (lastSize === key) return
     const { invoke } = await import('@tauri-apps/api/core')
@@ -87,7 +86,7 @@ async function syncWindowToContent() {
   }
 }
 
-watch([captureId, panelMode, translating, translatedText, translateError], queueWindowResize, { flush: 'post' })
+watch([captureId, panelMode], queueWindowResize, { flush: 'post' })
 
 async function hideSelf() {
   captureId.value = null
@@ -185,13 +184,6 @@ onMounted(async () => {
   document.body.style.background = 'transparent'
   window.addEventListener('keydown', onKeydown)
 
-  if (cardRef.value && typeof ResizeObserver !== 'undefined') {
-    resizeObserver = new ResizeObserver(() => {
-      queueWindowResize()
-    })
-    resizeObserver.observe(cardRef.value)
-  }
-
   if (isTauriRuntime()) {
     const { listen, emitTo } = await import('@tauri-apps/api/event')
     unlistenSettings = await listen<{ settings: AppSettings; revision: number }>('quickdesk://settings-changed', ({ payload }) => {
@@ -226,26 +218,22 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
   unlistenCapture?.()
   unlistenSettings?.()
-  resizeObserver?.disconnect()
 
 })
 </script>
 
 <template>
-  <div class="w-full h-full p-0.5 bg-transparent select-none overflow-auto">
+  <div class="relative w-full h-full bg-transparent select-none overflow-hidden">
     <div
-      ref="cardRef"
-      class="w-max rounded-[12px] bg-popover text-popover-foreground border border-border shadow-md overflow-hidden"
-      :class="[
-        toolbarAbove ? 'flex flex-col-reverse' : 'flex flex-col',
-        panelMode !== 'bar' ? 'min-w-[368px]' : 'min-w-[344px]',
-      ]"
+      class="absolute inset-x-0.5 flex rounded-[12px] bg-popover text-popover-foreground border border-border shadow-md overflow-hidden"
+      :class="toolbarAbove ? 'bottom-0.5 flex-col-reverse' : 'top-0.5 flex-col'"
+      :style="{ height: panelMode === 'bar' ? '42px' : 'calc(100% - 4px)' }"
     >
-      <!-- Primary Compact Action Pill Bar (no dead gap before close button) -->
-      <div class="h-10 min-w-max shrink-0 px-1.5 flex items-center justify-between gap-0.5" @mousedown.prevent>
+      <!-- The action row stays attached to the selection-facing edge. -->
+      <div class="h-10 shrink-0 px-1.5 flex items-center gap-0.5" @mousedown.prevent>
         <button
           type="button"
-          class="h-8 px-2.5 rounded-[var(--radius)] inline-flex items-center gap-1.5 text-[13px] font-medium text-foreground hover:bg-muted whitespace-nowrap cursor-pointer transition-colors"
+          class="h-8 flex-1 min-w-0 px-1 rounded-[var(--radius)] inline-flex justify-center items-center gap-1.5 text-[13px] font-medium text-foreground hover:bg-muted whitespace-nowrap cursor-pointer transition-colors"
           @click="dispatchAction('note', capturedText, { showMain: false })"
         >
           <FileText class="w-4 h-4 text-primary shrink-0" :stroke-width="1.75" />
@@ -254,7 +242,7 @@ onBeforeUnmount(() => {
 
         <button
           type="button"
-          class="h-8 px-2.5 rounded-[var(--radius)] inline-flex items-center gap-1.5 text-[13px] font-medium text-foreground hover:bg-muted whitespace-nowrap cursor-pointer transition-colors"
+          class="h-8 flex-1 min-w-0 px-1 rounded-[var(--radius)] inline-flex justify-center items-center gap-1.5 text-[13px] font-medium text-foreground hover:bg-muted whitespace-nowrap cursor-pointer transition-colors"
           @click="dispatchAction('todo', capturedText, { showMain: false })"
         >
           <ListTodo class="w-4 h-4 text-primary shrink-0" :stroke-width="1.75" />
@@ -263,7 +251,7 @@ onBeforeUnmount(() => {
 
         <button
           type="button"
-          class="h-8 px-2.5 rounded-[var(--radius)] inline-flex items-center gap-1.5 text-[13px] font-medium whitespace-nowrap cursor-pointer transition-colors"
+          class="h-8 flex-1 min-w-0 px-1 rounded-[var(--radius)] inline-flex justify-center items-center gap-1.5 text-[13px] font-medium whitespace-nowrap cursor-pointer transition-colors"
           :class="panelMode === 'reminder' ? 'bg-accent text-accent-foreground' : 'text-foreground hover:bg-muted'"
           @click="openReminderPresets"
         >
@@ -273,7 +261,7 @@ onBeforeUnmount(() => {
 
         <button
           type="button"
-          class="h-8 px-2.5 rounded-[var(--radius)] inline-flex items-center gap-1.5 text-[13px] font-medium whitespace-nowrap cursor-pointer transition-colors"
+          class="h-8 flex-1 min-w-0 px-1 rounded-[var(--radius)] inline-flex justify-center items-center gap-1.5 text-[13px] font-medium whitespace-nowrap cursor-pointer transition-colors"
           :class="panelMode === 'translate' ? 'bg-accent text-accent-foreground' : 'text-foreground hover:bg-muted'"
           @click="runTranslate"
         >
@@ -283,7 +271,7 @@ onBeforeUnmount(() => {
 
         <button
           type="button"
-          class="h-8 px-2.5 rounded-[var(--radius)] inline-flex items-center gap-1.5 text-[13px] font-medium text-primary hover:bg-accent whitespace-nowrap cursor-pointer transition-colors"
+          class="h-8 flex-1 min-w-0 px-1 rounded-[var(--radius)] inline-flex justify-center items-center gap-1.5 text-[13px] font-medium text-primary hover:bg-accent whitespace-nowrap cursor-pointer transition-colors"
           @click="dispatchAction('ai', capturedText, { showMain: true })"
         >
           <Sparkles class="w-4 h-4 shrink-0" :stroke-width="1.75" />
@@ -305,41 +293,45 @@ onBeforeUnmount(() => {
       <!-- Downward Expanding Quick Reminder Presets -->
       <div
         v-if="panelMode === 'reminder'"
-        class="w-[368px] max-w-full shrink-0 px-2 py-2 border-border bg-popover flex items-center gap-1.5 flex-wrap"
+        class="flex-1 min-h-0 overflow-hidden border-border bg-popover"
         :class="toolbarAbove ? 'border-b' : 'border-t'"
       >
+        <div class="h-full min-h-0 px-2 grid grid-cols-5 gap-1 items-center overflow-y-auto">
         <button
           v-for="p in reminderPresets"
           :key="p.key"
           type="button"
-          class="h-7 px-2.5 rounded-[var(--radius)] bg-card border border-input hover:bg-accent hover:text-accent-foreground hover:border-primary/50 text-[12px] font-medium whitespace-nowrap cursor-pointer transition-colors"
+          class="h-7 min-w-0 px-1 rounded-[var(--radius)] bg-card border border-input hover:bg-accent hover:text-accent-foreground hover:border-primary/50 text-[12px] font-medium truncate cursor-pointer transition-colors"
+          :title="p.label"
           @click="pickReminderPreset(p.fireAtUtc)"
         >
           {{ p.label }}
         </button>
+        </div>
       </div>
 
       <!-- Downward Expanding Translation Panel (seamless popover background, auto-fit height) -->
       <div
         v-if="panelMode === 'translate'"
-        class="w-[368px] max-w-full shrink-0 px-3 py-2.5 border-border bg-popover space-y-2"
+        class="flex-1 min-h-0 overflow-hidden border-border bg-popover"
         :class="toolbarAbove ? 'border-b' : 'border-t'"
       >
-        <div v-if="translating" class="py-2 flex items-center gap-2 text-[13px] text-muted-foreground">
+        <div class="h-full min-h-0 flex flex-col px-3 py-2.5 gap-2 overflow-hidden">
+        <div v-if="translating" class="flex-1 flex items-center justify-center gap-2 text-[13px] text-muted-foreground">
           <Loader2 class="w-4 h-4 animate-spin text-primary shrink-0" />
           <span>翻译中…</span>
         </div>
 
-        <div v-else-if="translateError" class="max-h-36 overflow-y-auto whitespace-pre-wrap break-words text-[13px] leading-[20px] text-destructive select-text">
+        <div v-else-if="translateError" class="flex-1 min-h-0 overflow-y-auto whitespace-pre-wrap break-words text-[13px] leading-[20px] text-destructive select-text">
           {{ translateError }}
         </div>
 
         <template v-else>
-          <div class="max-h-36 overflow-y-auto text-[14px] leading-[21px] text-foreground select-text whitespace-pre-wrap break-words">
+          <div class="flex-1 min-h-0 overflow-y-auto text-[14px] leading-[21px] text-foreground select-text whitespace-pre-wrap break-words">
             {{ translatedText }}
           </div>
-          <div class="pt-1.5 border-t border-border/60 flex items-center justify-between gap-2">
-            <span class="text-[12px] text-muted-foreground truncate">{{ translateMeta }}</span>
+          <div class="shrink-0 pt-1.5 border-t border-border/60 flex items-center justify-between gap-2">
+            <span class="min-w-0 text-[12px] text-muted-foreground truncate">{{ translateMeta }}</span>
             <div class="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
@@ -360,6 +352,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </template>
+        </div>
       </div>
     </div>
   </div>

@@ -1,0 +1,321 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import {
+  FileText,
+  ListTodo,
+  Bell,
+  Languages,
+  Sparkles,
+  X,
+  Copy,
+  Check,
+  Loader2,
+} from 'lucide-vue-next'
+import { useDataStore } from '@/stores/useDataStore'
+import { computeReminderPreset, type ReminderPresetKey } from '@/utils/dateUtils'
+import { translateText } from '@/services/translator'
+import { isTauriRuntime, nativeBridge } from '@/services/bridge'
+
+const dataStore = useDataStore()
+
+const cardRef = ref<HTMLElement | null>(null)
+const capturedText = ref('')
+const panelMode = ref<'bar' | 'reminder' | 'translate'>('bar')
+const captureId = ref<number | null>(null)
+const toolbarAbove = ref(true)
+const translating = ref(false)
+const translatedText = ref('')
+const translateMeta = ref('')
+const translateError = ref<string | null>(null)
+const copiedTranslation = ref(false)
+
+let unlistenCapture: (() => void) | null = null
+let resizeObserver: ResizeObserver | null = null
+
+const reminderPresets = computed(() => {
+  const opts = {
+    tonightTime: dataStore.settings.reminderTonightTime,
+    tomorrowMorningTime: dataStore.settings.reminderTomorrowMorningTime,
+  }
+  const keys: ReminderPresetKey[] = ['15m', '30m', '1h', 'tonight', 'tomorrow_morning']
+  return keys.map((k) => computeReminderPreset(k, opts))
+})
+
+async function syncWindowToContent() {
+  if (!isTauriRuntime()) return
+  await nextTick()
+  const el = cardRef.value
+  const id = captureId.value
+  if (!el || id === null) return
+  const targetW = panelMode.value === 'translate' ? 372 : Math.max(332, el.offsetWidth + 4)
+  const contentHeight = Array.from(el.children).reduce((height, child) => {
+    const section = child as HTMLElement
+    return height + Math.max(section.offsetHeight, section.scrollHeight + section.offsetHeight - section.clientHeight)
+  }, 0)
+  const targetH = Math.max(46, contentHeight + 6)
+  try {
+    const { invoke } = await import('@tauri-apps/api/core')
+    if (captureId.value !== id) return
+    await invoke('resize_selection_toolbar', { width: targetW, height: targetH, captureId: id })
+  } catch {
+    // ignore
+  }
+}
+
+watch([captureId, panelMode, translating, translatedText, translateError], () => {
+  void syncWindowToContent()
+})
+
+async function hideSelf() {
+  captureId.value = null
+  if (!isTauriRuntime()) return
+  try {
+    const { invoke } = await import('@tauri-apps/api/core')
+    await invoke('hide_selection_toolbar')
+  } catch {
+    // ignore
+  }
+}
+
+async function dispatchAction(
+  action: 'note' | 'todo' | 'reminder' | 'ai',
+  text: string,
+  options?: { fireAtUtc?: string; showMain?: boolean }
+) {
+  if (!text.trim()) return
+  if (isTauriRuntime()) {
+    const { invoke } = await import('@tauri-apps/api/core')
+    await invoke('dispatch_selection_action', {
+      action,
+      text,
+      fireAtUtc: options?.fireAtUtc ?? null,
+      showMain: options?.showMain ?? false,
+    })
+  }
+  captureId.value = null
+}
+
+function openReminderPresets() {
+  panelMode.value = panelMode.value === 'reminder' ? 'bar' : 'reminder'
+}
+
+async function pickReminderPreset(fireAtUtc: string) {
+  await dispatchAction('reminder', capturedText.value, { fireAtUtc, showMain: false })
+}
+
+async function runTranslate() {
+  if (panelMode.value === 'translate' && (translatedText.value || translateError.value)) {
+    panelMode.value = 'bar'
+    return
+  }
+  panelMode.value = 'translate'
+  translating.value = true
+  translatedText.value = ''
+  translateError.value = null
+  copiedTranslation.value = false
+
+  const id = captureId.value
+  const res = await translateText(capturedText.value, {
+    provider: dataStore.settings.translationProvider,
+    targetLang: dataStore.settings.translationTargetLang,
+    customUrl: dataStore.settings.customTranslationUrl,
+    aiConfig: {
+      baseUrl: dataStore.settings.aiBaseUrl,
+      model: dataStore.settings.aiModel,
+      timeoutMs: dataStore.settings.aiTimeoutMs,
+    },
+  })
+
+  if (captureId.value !== id) return
+  translating.value = false
+  if (res.ok) {
+    translatedText.value = res.translatedText
+    translateMeta.value = `${res.providerLabel} · ${res.detectedDirection}`
+  } else {
+    translateError.value = res.error || '翻译失败'
+  }
+}
+
+async function copyTranslation() {
+  if (!translatedText.value) return
+  await nativeBridge.writeClipboardText(translatedText.value)
+  copiedTranslation.value = true
+  setTimeout(() => {
+    copiedTranslation.value = false
+  }, 1500)
+}
+
+function onKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') {
+    void hideSelf()
+  }
+}
+
+onMounted(async () => {
+  document.documentElement.style.background = 'transparent'
+  document.body.style.background = 'transparent'
+  window.addEventListener('keydown', onKeydown)
+
+  await dataStore.initialize()
+
+  if (cardRef.value && typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => {
+      void syncWindowToContent()
+    })
+    resizeObserver.observe(cardRef.value)
+  }
+
+  if (isTauriRuntime()) {
+    const { listen } = await import('@tauri-apps/api/event')
+    unlistenCapture = await listen<{ text: string; above: boolean; captureId: number }>('quickdesk://selection-captured', (ev) => {
+      capturedText.value = ev.payload.text
+      toolbarAbove.value = ev.payload.above
+      panelMode.value = 'bar'
+      translatedText.value = ''
+      translateError.value = null
+      translating.value = false
+      captureId.value = ev.payload.captureId
+    })
+  }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
+  unlistenCapture?.()
+  resizeObserver?.disconnect()
+})
+</script>
+
+<template>
+  <div class="w-full h-full p-0.5 flex flex-col items-start bg-transparent select-none overflow-hidden">
+    <div
+      ref="cardRef"
+      class="max-h-full rounded-[12px] bg-popover text-popover-foreground border border-border shadow-md overflow-hidden"
+      :class="[
+        toolbarAbove ? 'flex flex-col-reverse' : 'flex flex-col',
+        panelMode === 'translate' ? 'w-[368px]' : 'w-fit',
+      ]"
+    >
+      <!-- Primary Compact Action Pill Bar (no dead gap before close button) -->
+      <div class="h-10 shrink-0 px-1.5 flex items-center gap-0.5" @mousedown.prevent>
+        <button
+          type="button"
+          class="h-8 px-2.5 rounded-[var(--radius)] inline-flex items-center gap-1.5 text-[13px] font-medium text-foreground hover:bg-muted whitespace-nowrap cursor-pointer transition-colors"
+          @click="dispatchAction('note', capturedText, { showMain: false })"
+        >
+          <FileText class="w-4 h-4 text-primary shrink-0" :stroke-width="1.75" />
+          <span>笔记</span>
+        </button>
+
+        <button
+          type="button"
+          class="h-8 px-2.5 rounded-[var(--radius)] inline-flex items-center gap-1.5 text-[13px] font-medium text-foreground hover:bg-muted whitespace-nowrap cursor-pointer transition-colors"
+          @click="dispatchAction('todo', capturedText, { showMain: false })"
+        >
+          <ListTodo class="w-4 h-4 text-primary shrink-0" :stroke-width="1.75" />
+          <span>待办</span>
+        </button>
+
+        <button
+          type="button"
+          class="h-8 px-2.5 rounded-[var(--radius)] inline-flex items-center gap-1.5 text-[13px] font-medium whitespace-nowrap cursor-pointer transition-colors"
+          :class="panelMode === 'reminder' ? 'bg-accent text-accent-foreground' : 'text-foreground hover:bg-muted'"
+          @click="openReminderPresets"
+        >
+          <Bell class="w-4 h-4 text-warning shrink-0" :stroke-width="1.75" />
+          <span>提醒</span>
+        </button>
+
+        <button
+          type="button"
+          class="h-8 px-2.5 rounded-[var(--radius)] inline-flex items-center gap-1.5 text-[13px] font-medium whitespace-nowrap cursor-pointer transition-colors"
+          :class="panelMode === 'translate' ? 'bg-accent text-accent-foreground' : 'text-foreground hover:bg-muted'"
+          @click="runTranslate"
+        >
+          <Languages class="w-4 h-4 text-info shrink-0" :stroke-width="1.75" />
+          <span>翻译</span>
+        </button>
+
+        <button
+          type="button"
+          class="h-8 px-2.5 rounded-[var(--radius)] inline-flex items-center gap-1.5 text-[13px] font-medium text-primary hover:bg-accent whitespace-nowrap cursor-pointer transition-colors"
+          @click="dispatchAction('ai', capturedText, { showMain: true })"
+        >
+          <Sparkles class="w-4 h-4 shrink-0" :stroke-width="1.75" />
+          <span>AI</span>
+        </button>
+
+        <div class="w-px h-4 bg-border mx-0.5 shrink-0" />
+
+        <button
+          type="button"
+          aria-label="关闭"
+          class="w-7 h-7 rounded-[var(--radius)] flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer shrink-0 transition-colors"
+          @click="hideSelf"
+        >
+          <X class="w-4 h-4" :stroke-width="1.75" />
+        </button>
+      </div>
+
+      <!-- Downward Expanding Quick Reminder Presets -->
+      <div
+        v-if="panelMode === 'reminder'"
+        class="min-h-0 overflow-y-auto px-2 py-2 border-border bg-popover flex items-center gap-1.5 flex-wrap"
+        :class="toolbarAbove ? 'border-b' : 'border-t'"
+      >
+        <button
+          v-for="p in reminderPresets"
+          :key="p.key"
+          type="button"
+          class="h-7 px-2.5 rounded-[var(--radius)] bg-card border border-input hover:bg-accent hover:text-accent-foreground hover:border-primary/50 text-[12px] font-medium whitespace-nowrap cursor-pointer transition-colors"
+          @click="pickReminderPreset(p.fireAtUtc)"
+        >
+          {{ p.label }}
+        </button>
+      </div>
+
+      <!-- Downward Expanding Translation Panel (seamless popover background, auto-fit height) -->
+      <div
+        v-if="panelMode === 'translate'"
+        class="min-h-0 overflow-y-auto px-3 py-2.5 border-border bg-popover space-y-2"
+        :class="toolbarAbove ? 'border-b' : 'border-t'"
+      >
+        <div v-if="translating" class="py-2 flex items-center gap-2 text-[13px] text-muted-foreground">
+          <Loader2 class="w-4 h-4 animate-spin text-primary shrink-0" />
+          <span>翻译中…</span>
+        </div>
+
+        <div v-else-if="translateError" class="text-[13px] leading-[20px] text-destructive">
+          {{ translateError }}
+        </div>
+
+        <template v-else>
+          <div class="max-h-36 overflow-y-auto text-[14px] leading-[21px] text-foreground select-text whitespace-pre-wrap break-words">
+            {{ translatedText }}
+          </div>
+          <div class="pt-1.5 border-t border-border/60 flex items-center justify-between gap-2">
+            <span class="text-[12px] text-muted-foreground truncate">{{ translateMeta }}</span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                class="h-7 px-2.5 rounded-[var(--radius)] bg-secondary hover:bg-muted text-[12px] font-medium text-foreground inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors"
+                @click="copyTranslation"
+              >
+                <Check v-if="copiedTranslation" class="w-3.5 h-3.5 text-success" />
+                <Copy v-else class="w-3.5 h-3.5" />
+                <span>{{ copiedTranslation ? '已复制' : '复制' }}</span>
+              </button>
+              <button
+                type="button"
+                class="h-7 px-2.5 rounded-[var(--radius)] bg-primary text-primary-foreground text-[12px] font-medium whitespace-nowrap cursor-pointer transition-colors"
+                @click="dispatchAction('note', `${capturedText}\n\n---\n${translatedText}`, { showMain: false })"
+              >
+                存为笔记
+              </button>
+            </div>
+          </div>
+        </template>
+      </div>
+    </div>
+  </div>
+</template>

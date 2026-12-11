@@ -1,9 +1,11 @@
 mod clipboard;
 mod db;
 mod secrets;
+mod selection;
 
 use clipboard::ClipboardGuard;
 use db::DbState;
+use selection::SelectionWatcherState;
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -266,6 +268,60 @@ async fn builtin_translate(text: String, target: String) -> Result<String, Strin
 }
 
 #[tauri::command]
+fn set_global_selection_enabled(
+    state: State<SelectionWatcherState>,
+    enabled: bool,
+) -> Result<(), String> {
+    state.set_enabled(enabled);
+    Ok(())
+}
+
+#[tauri::command]
+fn resize_selection_toolbar(app: AppHandle, width: f64, height: f64, capture_id: u64) -> Result<(), String> {
+    selection::resize_and_reposition_toolbar(&app, width, height, capture_id)
+}
+
+#[tauri::command]
+fn hide_selection_toolbar(app: AppHandle) -> Result<(), String> {
+    selection::hide_toolbar(&app);
+    Ok(())
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SelectionActionPayload {
+    action: String,
+    text: String,
+    fire_at_utc: Option<String>,
+}
+
+#[tauri::command]
+fn dispatch_selection_action(
+    app: AppHandle,
+    action: String,
+    text: String,
+    fire_at_utc: Option<String>,
+    show_main: bool,
+) -> Result<(), String> {
+    selection::hide_toolbar(&app);
+    if show_main {
+        if let Some(main_win) = app.get_webview_window("main") {
+            let _ = main_win.show();
+            let _ = main_win.set_focus();
+        }
+    }
+    let _ = app.emit(
+        "quickdesk://selection-action",
+        SelectionActionPayload {
+            action,
+            text,
+            fire_at_utc,
+        },
+    );
+    Ok(())
+}
+
+#[tauri::command]
 fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
     let manager = app.autolaunch();
     if enabled {
@@ -407,7 +463,9 @@ pub fn run() {
 
             let cb_guard = ClipboardGuard::new();
             cb_guard.spawn_watcher(app.handle().clone());
+            selection::spawn_global_selection_watcher(app.handle().clone());
             app.manage(cb_guard);
+            app.manage(SelectionWatcherState::new(true));
 
             let _ = build_tray(app.handle());
 
@@ -440,6 +498,10 @@ pub fn run() {
             ai_chat_proxy,
             http_get_proxy,
             builtin_translate,
+            set_global_selection_enabled,
+            resize_selection_toolbar,
+            hide_selection_toolbar,
+            dispatch_selection_action,
             set_autostart,
             send_reminder_notification,
             register_global_shortcut,

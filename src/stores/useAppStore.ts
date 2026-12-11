@@ -43,7 +43,7 @@ export const useAppStore = defineStore('app', () => {
   const activeClipboardId = ref<string | null>(null)
   const secondarySidebarCollapsed = ref(false)
   const activeSettingsSection = ref<
-    'general' | 'shortcuts' | 'appearance' | 'reminders' | 'clipboard' | 'ai' | 'data' | 'about'
+    'general' | 'shortcuts' | 'appearance' | 'reminders' | 'clipboard' | 'selection' | 'ai' | 'data' | 'about'
   >('general')
 
   // W04 Batch Todo Preview state
@@ -210,6 +210,7 @@ export const useAppStore = defineStore('app', () => {
       | 'appearance'
       | 'reminders'
       | 'clipboard'
+      | 'selection'
       | 'ai'
       | 'data'
       | 'about' = 'general'

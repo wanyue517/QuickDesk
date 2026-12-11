@@ -28,6 +28,8 @@ import { useDataStore } from '@/stores/useDataStore'
 import { isImeComposing } from '@/utils/ime'
 import { isTauriRuntime, nativeBridge } from '@/services/bridge'
 import { checkForAppUpdate } from '@/services/updater'
+import { splitTextToTodos } from '@/utils/taskSplitter'
+import { formatReminderDisplay } from '@/utils/dateUtils'
 
 const appStore = useAppStore()
 const dataStore = useDataStore()
@@ -216,6 +218,47 @@ async function setupTauriListeners() {
         dataStore.updateSettings({ clipboardEnabled: !dataStore.settings.clipboardEnabled })
       })
     )
+
+    unlistenFns.push(
+      await listen<{ action: string; text: string; fireAtUtc?: string }>(
+        'quickdesk://selection-action',
+        (event) => {
+          const { action, text, fireAtUtc } = event.payload
+          if (!text?.trim()) return
+          if (action === 'note') {
+            const created = dataStore.createNote(text)
+            appStore.registerUndo('已创建笔记', () => dataStore.permanentlyDeleteNote(created.id), '已保存至笔记')
+            void nativeBridge.sendSystemNotification('QuickDesk', '已保存至笔记')
+          } else if (action === 'todo') {
+            const split = splitTextToTodos(text)
+            if (split.candidates.length > 1 && split.confidence === 'high') {
+              const batch = dataStore.createTasksBatch({ candidates: split.candidates, createAsGroup: true })
+              appStore.registerUndo(
+                `创建 ${batch.createdTasks.length} 条待办`,
+                () => dataStore.undoTaskBatch(batch.batchId, batch.group?.id ?? null),
+                `已创建 ${batch.createdTasks.length} 条待办`
+              )
+            } else {
+              const created = dataStore.createTask({ title: text.slice(0, 200) })
+              appStore.registerUndo('已创建待办', () => dataStore.permanentlyDeleteTask(created.id), '已添加至待办')
+            }
+            void nativeBridge.sendSystemNotification('QuickDesk', '已添加至待办')
+          } else if (action === 'reminder' && fireAtUtc) {
+            const created = dataStore.createReminder({ content: text.slice(0, 200), fireAtUtc })
+            const label = formatReminderDisplay(created.fireAtUtc)
+            appStore.registerUndo('已创建提醒', () => dataStore.softDeleteReminder(created.id), `已设置 ${label} 提醒`)
+            void nativeBridge.sendSystemNotification('QuickDesk', `已设置 ${label} 提醒`)
+          } else if (action === 'ai') {
+            appStore.openAiPanel({
+              mode: 'context',
+              sourceType: 'selection',
+              label: `已选 ${text.length} 字`,
+              text,
+            })
+          }
+        }
+      )
+    )
   } catch {
     // ignore
   }
@@ -232,6 +275,17 @@ onMounted(async () => {
 
   await dataStore.initialize()
   await setupTauriListeners()
+
+  if (isTauriRuntime()) {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core')
+      await invoke('set_global_selection_enabled', {
+        enabled: dataStore.settings.globalSelectionEnabled,
+      })
+    } catch {
+      // ignore
+    }
+  }
 
   void checkForAppUpdate(true).then((update) => {
     if (update) {

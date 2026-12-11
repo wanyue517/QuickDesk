@@ -199,6 +199,12 @@ export interface AppSettings {
   aiSendOnEnter: boolean
   aiPrivacyConsentGiven: boolean
 
+  // Global selection toolbar & Translation
+  globalSelectionEnabled: boolean
+  translationProvider: 'builtin' | 'ai' | 'custom'
+  translationTargetLang: 'auto' | 'zh' | 'en'
+  customTranslationUrl: string
+
   // Shortcuts
   shortcuts: ShortcutBinding[]
 

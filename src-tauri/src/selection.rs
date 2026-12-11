@@ -78,7 +78,7 @@ mod win_impl {
     };
     use windows::Win32::System::Variant::VT_R8;
     use windows::Win32::UI::Accessibility::{
-        CUIAutomation8, IUIAutomation2, IUIAutomationTextPattern, IUIAutomationTextRange,
+        CUIAutomation8, IUIAutomation2, IUIAutomationElement, IUIAutomationTextPattern, IUIAutomationTextRange,
         UIA_TextPatternId,
     };
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -88,7 +88,7 @@ mod win_impl {
     };
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowRect, IsWindowVisible,
+        CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible,
         SetWindowPos, SetWindowsHookExW, HWND_TOPMOST, MA_NOACTIVATE, MSG, MSLLHOOKSTRUCT,
         SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
         WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEWHEEL,
@@ -118,7 +118,6 @@ mod win_impl {
     struct ToolbarCapture {
         placement: Placement,
         id: u64,
-        foreground: isize,
     }
 
     enum HookSignal {
@@ -138,8 +137,8 @@ mod win_impl {
     static LAST_UP_POS: AtomicI64 = AtomicI64::new(0);
 
     pub fn set_enabled(val: bool) {
-        HOOK_ENABLED.store(val, Ordering::SeqCst);
-        if !val {
+        let previous = HOOK_ENABLED.swap(val, Ordering::SeqCst);
+        if previous && !val {
             LEFT_DOWN.store(false, Ordering::Relaxed);
             dismiss(None);
         }
@@ -222,7 +221,7 @@ mod win_impl {
     }
 
     unsafe extern "system" fn keyboard_hook_proc(n_code: i32, w_param: WPARAM, l_param: LPARAM) -> LRESULT {
-        if n_code >= 0 && matches!(w_param as u32, WM_KEYDOWN | WM_SYSKEYDOWN) {
+        if n_code >= 0 && HOOK_ENABLED.load(Ordering::Relaxed) && matches!(w_param as u32, WM_KEYDOWN | WM_SYSKEYDOWN) {
             dismiss(None);
         }
         CallNextHookEx(std::ptr::null_mut(), n_code, w_param, l_param)
@@ -295,54 +294,99 @@ mod win_impl {
         Some(SelectionAnchor { center_x: nearest?, top_y, bottom_y })
     }
 
-    unsafe fn read_selection(
+    fn process_id(hwnd: isize) -> u32 {
+        if hwnd == 0 { return 0; }
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd as HWND, &mut pid); }
+        pid
+    }
+
+    unsafe fn selection_from_element(
         automation: &IUIAutomation2,
+        mut element: IUIAutomationElement,
         start: (i32, i32),
         end: (i32, i32),
     ) -> Option<(String, SelectionAnchor)> {
         let walker = automation.RawViewWalker().ok()?;
-        let mut element = automation.ElementFromPoint(AutomationPoint { x: start.0, y: start.1 }).ok()?;
         for _ in 0..12 {
-            if element.CurrentIsPassword().ok()?.as_bool() {
-                return None;
+            // Never inspect a password control or its parent for selected text.
+            match element.CurrentIsPassword() {
+                Ok(password) if !password.as_bool() => {}
+                _ => return None,
             }
             if let Ok(pattern) = element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) {
-                let ranges = pattern.GetSelection().ok()?;
-                let mut parts = Vec::new();
-                let mut bytes = 0;
-                let mut anchor: Option<SelectionAnchor> = None;
-                for i in 0..ranges.Length().ok()? {
-                    let range = ranges.GetElement(i).ok()?;
-                    let text = range.GetText((MAX_TEXT_BYTES + 1) as i32).ok()?.to_string();
-                    if text.trim().is_empty() {
-                        continue;
+                if let Ok(ranges) = pattern.GetSelection() {
+                    let mut parts = Vec::new();
+                    let mut bytes = 0;
+                    let mut anchor: Option<SelectionAnchor> = None;
+                    if let Ok(count) = ranges.Length() {
+                        for i in 0..count {
+                            let Ok(range) = ranges.GetElement(i) else { continue };
+                            let Ok(value) = range.GetText((MAX_TEXT_BYTES + 1) as i32) else { continue };
+                            let text = value.to_string();
+                            if text.trim().is_empty() { continue; }
+                            bytes += text.len() + usize::from(!parts.is_empty());
+                            if bytes > MAX_TEXT_BYTES { return None; }
+                            if let Some(bounds) = text_anchor(&range, end) {
+                                anchor = Some(match anchor {
+                                    Some(old) => SelectionAnchor {
+                                        center_x: old.center_x,
+                                        top_y: old.top_y.min(bounds.top_y),
+                                        bottom_y: old.bottom_y.max(bounds.bottom_y),
+                                    },
+                                    None => bounds,
+                                });
+                            }
+                            parts.push(text);
+                        }
                     }
-                    bytes += text.len() + usize::from(!parts.is_empty());
-                    if bytes > MAX_TEXT_BYTES {
-                        return None;
+                    if !parts.is_empty() {
+                        return Some((parts.join("\n").trim().to_string(), anchor.unwrap_or(SelectionAnchor {
+                            center_x: end.0,
+                            top_y: start.1.min(end.1) - 10,
+                            bottom_y: start.1.max(end.1) + 10,
+                        })));
                     }
-                    if let Some(bounds) = text_anchor(&range, end) {
-                        anchor = Some(match anchor {
-                            Some(old) => SelectionAnchor {
-                                center_x: old.center_x,
-                                top_y: old.top_y.min(bounds.top_y),
-                                bottom_y: old.bottom_y.max(bounds.bottom_y),
-                            },
-                            None => bounds,
-                        });
-                    }
-                    parts.push(text);
                 }
-                if !parts.is_empty() {
-                    return Some((parts.join("\n").trim().to_string(), anchor.unwrap_or(SelectionAnchor {
-                        center_x: (start.0 + end.0) / 2,
-                        top_y: start.1.min(end.1) - 10,
-                        bottom_y: start.1.max(end.1) + 10,
-                    })));
-                }
-                // A nested control may expose an empty pattern while its parent owns the selection.
             }
             element = walker.GetParentElement(&element).ok()?;
+        }
+        None
+    }
+
+    unsafe fn read_selection(
+        automation: &IUIAutomation2,
+        start: (i32, i32),
+        end: (i32, i32),
+        foreground: isize,
+    ) -> Option<(String, SelectionAnchor)> {
+        let source_pid = process_id(foreground);
+        // Check the endpoint first, then the origin. Some providers only expose
+        // a document text pattern on the control under the mouse-up point.
+        let mut candidates = Vec::new();
+        for point in [end, start] {
+            if let Ok(element) = automation.ElementFromPoint(AutomationPoint { x: point.0, y: point.1 }) {
+                if element.CurrentIsPassword().map_or(true, |value| value.as_bool()) {
+                    return None;
+                }
+                candidates.push(element);
+            }
+            if start == end { break; }
+        }
+        // Editors and browsers often expose TextPattern on the focused document,
+        // rather than the child returned by ElementFromPoint.
+        let focused = automation.GetFocusedElement().ok().filter(|element| {
+            source_pid != 0 && element.CurrentProcessId().ok().map(|pid| pid as u32) == Some(source_pid)
+        });
+        if let Some(element) = focused.as_ref() {
+            if element.CurrentIsPassword().map_or(true, |value| value.as_bool()) { return None; }
+        }
+        // Try hit-tested elements before focused fallback, so unrelated retained
+        // selections in another control are not preferred.
+        for element in candidates.into_iter().chain(focused) {
+            if let Some(selection) = selection_from_element(automation, element, start, end) {
+                return Some(selection);
+            }
         }
         None
     }
@@ -363,14 +407,11 @@ mod win_impl {
         let scale = win.monitor_from_point(point.x as f64, point.y as f64)
             .ok().flatten().map_or(1.0, |monitor| monitor.scale_factor());
         let mut placement = Placement { anchor, work, scale, above: true };
-        if available_height(placement) < (BAR_HEIGHT * scale).round() as i32 {
-            placement.above = false;
-        }
-        if available_height(placement) < (BAR_HEIGHT * scale).round() as i32 {
-            // Full-height selections: anchor to the work-area edge instead of suppressing the toolbar.
-            placement.anchor.top_y = work.top + (BAR_HEIGHT * scale).ceil() as i32 + 4;
-            placement.above = true;
-        }
+        let above_space = available_height(placement);
+        placement.above = false;
+        let below_space = available_height(placement);
+        // Prefer the roomier side, especially for the expandable panels.
+        placement.above = above_space >= below_space;
         Some(placement)
     }
 
@@ -389,13 +430,15 @@ mod win_impl {
         let Placement { anchor, above, work, scale } = placement;
         let gap = (2.0 * scale).round() as i32;
         let w = ((logical_w * scale).round() as i32).clamp(1, work.right - work.left);
-        let h = ((logical_h * scale).round() as i32).clamp(1, available_height(placement));
+        // Expansion must not be capped by the original selection-to-edge gap.
+        // If necessary, overlap the selection, but keep the complete panel on-screen.
+        let h = ((logical_h * scale).round() as i32).clamp(1, work.bottom - work.top);
         let x = (anchor.center_x - w / 2).clamp(work.left, work.right - w);
         let y = if above {
             anchor.top_y.min(work.bottom) - gap - h
         } else {
             anchor.bottom_y.max(work.top) + gap
-        };
+        }.clamp(work.top, work.bottom - h);
 
         let hwnd = win.hwnd().map_err(|err| err.to_string())?;
         let flags = SWP_NOACTIVATE | if show { SWP_SHOWWINDOW } else { SWP_NOZORDER };
@@ -413,7 +456,9 @@ mod win_impl {
             }
             let hwnd = win.hwnd().map_err(|err| err.to_string())?;
             let show = unsafe { IsWindowVisible(hwnd.0) == 0 };
-            if is_current(capture.id, capture.foreground) {
+            // Once selection has been captured, source focus is no longer a
+            // layout condition. Only a newer input/dismiss may invalidate it.
+            if is_generation_current(capture.id) {
                 position_toolbar(&win, capture.placement, logical_w, logical_h, show)?;
             }
         }
@@ -440,11 +485,16 @@ mod win_impl {
         }
     }
 
-    fn is_current(generation: u64, foreground: isize) -> bool {
+    fn is_generation_current(generation: u64) -> bool {
         HOOK_ENABLED.load(Ordering::Relaxed)
             && INPUT_GENERATION.load(Ordering::Relaxed) == generation
-            && foreground != 0
-            && unsafe { GetForegroundWindow() as isize == foreground }
+    }
+
+    fn is_current(generation: u64, foreground: isize) -> bool {
+        if !is_generation_current(generation) || foreground == 0 { return false; }
+        let current = unsafe { GetForegroundWindow() as isize };
+        let source_pid = process_id(foreground);
+        current == foreground || (source_pid != 0 && process_id(current) == source_pid)
     }
 
     fn listen(app: AppHandle, rx: mpsc::Receiver<HookSignal>, automation: &IUIAutomation2) {
@@ -457,8 +507,11 @@ mod win_impl {
                     }
                     let win = win.clone();
                     let _ = app.run_on_main_thread(move || {
+                        let older_capture = CAPTURE.lock().unwrap().as_ref().is_some_and(|capture| capture.id < generation);
                         if INPUT_GENERATION.load(Ordering::Relaxed) == generation {
                             ACTIVE.store(false, Ordering::Relaxed);
+                            hide_window(&win);
+                        } else if older_capture {
                             hide_window(&win);
                         }
                     });
@@ -472,14 +525,13 @@ mod win_impl {
                     for delay in [15, 30, 55, 90] {
                         thread::sleep(Duration::from_millis(delay));
                         if !is_current(generation, foreground) { break; }
-                        selection = unsafe { read_selection(automation, start, end) }
-                            .or_else(|| if start != end { unsafe { read_selection(automation, end, start) } } else { None });
+                        selection = unsafe { read_selection(automation, start, end, foreground) };
                         if selection.is_some() { break; }
                     }
-                    if !is_current(generation, foreground) { continue; }
+                    if !is_generation_current(generation) { continue; }
                     let win = win.clone();
                     let _ = app.run_on_main_thread(move || {
-                        if !is_current(generation, foreground) {
+                        if !is_generation_current(generation) {
                             return;
                         }
                         let Some((text, placement)) = selection.and_then(|(text, anchor)| {
@@ -493,7 +545,7 @@ mod win_impl {
                         // the new toolbar has rendered and its size is known.
                         hide_window(&win);
                         if position_toolbar(&win, placement, BAR_WIDTH, BAR_HEIGHT, false).is_ok() {
-                            *CAPTURE.lock().unwrap() = Some(ToolbarCapture { placement, id: generation, foreground });
+                            *CAPTURE.lock().unwrap() = Some(ToolbarCapture { placement, id: generation });
                             let _ = win.emit("quickdesk://selection-captured", GlobalSelectionPayload {
                                 text,
                                 above: placement.above,
@@ -512,7 +564,7 @@ mod win_impl {
         TOOLBAR_HWND.store(hwnd.0 as isize as i64, Ordering::Relaxed);
         // This runs on the window thread during Tauri setup.
         if unsafe { SetWindowSubclass(hwnd.0, Some(toolbar_subclass), 1, 0) } == 0 {
-            return;
+            eprintln!("QuickDesk: toolbar subclass unavailable");
         }
         let disable_transitions = 1i32;
         unsafe {
@@ -534,8 +586,9 @@ mod win_impl {
             if let Ok(automation) = CoCreateInstance::<_, IUIAutomation2>(
                 &CUIAutomation8, None, CLSCTX_INPROC_SERVER,
             ) {
-                let _ = automation.SetConnectionTimeout(200);
-                let _ = automation.SetTransactionTimeout(200);
+                // Cross-process accessibility providers can be slower than the WebView.
+                let _ = automation.SetConnectionTimeout(500);
+                let _ = automation.SetTransactionTimeout(500);
                 let _ = automation.SetAutoSetFocus(false);
                 listen(app, rx, &automation);
             }

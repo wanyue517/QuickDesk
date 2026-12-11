@@ -35,6 +35,10 @@ let unlistenSettings: (() => void) | null = null
 let settingsRevision = 0
 let translationRun = 0
 let resizeObserver: ResizeObserver | null = null
+let resizeFrame = 0
+let resizeBusy = false
+let resizeDirty = false
+let lastSize = ''
 
 const reminderPresets = computed(() => {
   const opts = {
@@ -45,30 +49,43 @@ const reminderPresets = computed(() => {
   return keys.map((k) => computeReminderPreset(k, opts))
 })
 
-async function syncWindowToContent() {
+function queueWindowResize() {
   if (!isTauriRuntime()) return
-  await nextTick()
-  const el = cardRef.value
-  const id = captureId.value
-  if (!el || id === null) return
-  const targetW = panelMode.value === 'translate' ? 372 : Math.max(332, el.offsetWidth + 4)
-  const contentHeight = Array.from(el.children).reduce((height, child) => {
-    const section = child as HTMLElement
-    return height + Math.max(section.offsetHeight, section.scrollHeight + section.offsetHeight - section.clientHeight)
-  }, 0)
-  const targetH = Math.max(46, contentHeight + 6)
+  resizeDirty = true
+  if (resizeBusy || resizeFrame) return
+  resizeFrame = requestAnimationFrame(() => {
+    resizeFrame = 0
+    void syncWindowToContent()
+  })
+}
+
+async function syncWindowToContent() {
+  if (resizeBusy) return
+  resizeBusy = true
+  resizeDirty = false
   try {
+    await nextTick()
+    const el = cardRef.value
+    const id = captureId.value
+    if (!el || id === null) return
+    // Measure the natural card, independent of the current native window height.
+    const width = Math.max(348, Math.ceil(el.offsetWidth) + 4)
+    const height = Math.max(46, Math.ceil(el.offsetHeight) + 4)
+    const key = `${id}:${width}:${height}`
+    if (lastSize === key) return
     const { invoke } = await import('@tauri-apps/api/core')
     if (captureId.value !== id) return
-    await invoke('resize_selection_toolbar', { width: targetW, height: targetH, captureId: id })
-  } catch {
-    // ignore
+    await invoke('resize_selection_toolbar', { width, height, captureId: id })
+    lastSize = key
+  } catch (error) {
+    console.warn('QuickDesk toolbar resize failed', error)
+  } finally {
+    resizeBusy = false
+    if (resizeDirty) queueWindowResize()
   }
 }
 
-watch([captureId, panelMode, translating, translatedText, translateError], () => {
-  void syncWindowToContent()
-})
+watch([captureId, panelMode, translating, translatedText, translateError], queueWindowResize, { flush: 'post' })
 
 async function hideSelf() {
   captureId.value = null
@@ -100,6 +117,8 @@ async function dispatchAction(
 }
 
 function openReminderPresets() {
+  translationRun++
+  translating.value = false
   panelMode.value = panelMode.value === 'reminder' ? 'bar' : 'reminder'
 }
 
@@ -108,7 +127,9 @@ async function pickReminderPreset(fireAtUtc: string) {
 }
 
 async function runTranslate() {
-  if (panelMode.value === 'translate' && (translatedText.value || translateError.value)) {
+  if (panelMode.value === 'translate') {
+    translationRun++
+    translating.value = false
     panelMode.value = 'bar'
     return
   }
@@ -163,7 +184,7 @@ onMounted(async () => {
 
   if (cardRef.value && typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(() => {
-      void syncWindowToContent()
+      queueWindowResize()
     })
     resizeObserver.observe(cardRef.value)
   }
@@ -177,6 +198,8 @@ onMounted(async () => {
       dataStore.applyThemeAndDensity()
     })
     unlistenCapture = await listen<{ text: string; above: boolean; captureId: number }>('quickdesk://selection-captured', (ev) => {
+      translationRun++
+      lastSize = ''
       capturedText.value = ev.payload.text
       toolbarAbove.value = ev.payload.above
       panelMode.value = 'bar'
@@ -201,21 +224,22 @@ onBeforeUnmount(() => {
   unlistenCapture?.()
   unlistenSettings?.()
   resizeObserver?.disconnect()
+  if (resizeFrame) cancelAnimationFrame(resizeFrame)
 })
 </script>
 
 <template>
-  <div class="w-full h-full p-0.5 flex flex-col items-start bg-transparent select-none overflow-hidden">
+  <div class="w-full h-full p-0.5 bg-transparent select-none overflow-auto">
     <div
       ref="cardRef"
-      class="max-h-full rounded-[12px] bg-popover text-popover-foreground border border-border shadow-md overflow-hidden"
+      class="w-max min-w-[344px] rounded-[12px] bg-popover text-popover-foreground border border-border shadow-md overflow-hidden"
       :class="[
         toolbarAbove ? 'flex flex-col-reverse' : 'flex flex-col',
-        panelMode === 'translate' ? 'w-[368px]' : 'w-fit',
+        panelMode !== 'bar' ? 'min-w-[368px]' : '',
       ]"
     >
       <!-- Primary Compact Action Pill Bar (no dead gap before close button) -->
-      <div class="h-10 shrink-0 px-1.5 flex items-center gap-0.5" @mousedown.prevent>
+      <div class="h-10 min-w-max shrink-0 px-1.5 flex items-center justify-between gap-0.5" @mousedown.prevent>
         <button
           type="button"
           class="h-8 px-2.5 rounded-[var(--radius)] inline-flex items-center gap-1.5 text-[13px] font-medium text-foreground hover:bg-muted whitespace-nowrap cursor-pointer transition-colors"
@@ -278,7 +302,7 @@ onBeforeUnmount(() => {
       <!-- Downward Expanding Quick Reminder Presets -->
       <div
         v-if="panelMode === 'reminder'"
-        class="min-h-0 overflow-y-auto px-2 py-2 border-border bg-popover flex items-center gap-1.5 flex-wrap"
+        class="w-[368px] max-w-full shrink-0 px-2 py-2 border-border bg-popover flex items-center gap-1.5 flex-wrap"
         :class="toolbarAbove ? 'border-b' : 'border-t'"
       >
         <button
@@ -295,7 +319,7 @@ onBeforeUnmount(() => {
       <!-- Downward Expanding Translation Panel (seamless popover background, auto-fit height) -->
       <div
         v-if="panelMode === 'translate'"
-        class="min-h-0 overflow-y-auto px-3 py-2.5 border-border bg-popover space-y-2"
+        class="w-[368px] max-w-full shrink-0 px-3 py-2.5 border-border bg-popover space-y-2"
         :class="toolbarAbove ? 'border-b' : 'border-t'"
       >
         <div v-if="translating" class="py-2 flex items-center gap-2 text-[13px] text-muted-foreground">
@@ -303,7 +327,7 @@ onBeforeUnmount(() => {
           <span>翻译中…</span>
         </div>
 
-        <div v-else-if="translateError" class="text-[13px] leading-[20px] text-destructive">
+        <div v-else-if="translateError" class="max-h-36 overflow-y-auto break-words text-[13px] leading-[20px] text-destructive">
           {{ translateError }}
         </div>
 

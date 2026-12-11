@@ -204,6 +204,7 @@ export interface AppSettings {
   translationProvider: 'builtin' | 'edge' | 'youdao' | 'mymemory' | 'google' | 'ai' | 'custom'
   translationTargetLang: 'auto' | 'zh' | 'en'
   customTranslationUrl: string
+  translationProxyUrl: string
 
   // Shortcuts
   shortcuts: ShortcutBinding[]

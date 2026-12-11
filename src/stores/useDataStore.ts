@@ -67,6 +67,7 @@ export function createDefaultSettings(): AppSettings {
     translationProvider: 'builtin',
     translationTargetLang: 'auto',
     customTranslationUrl: '',
+    translationProxyUrl: '',
     shortcuts: [
       {
         id: 'toggle_window',

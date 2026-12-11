@@ -148,165 +148,172 @@ async fn ai_chat_proxy(
     Ok(AiHttpResponse { status, body })
 }
 
-#[tauri::command]
-async fn http_get_proxy(url: String) -> Result<String, String> {
-    let client = reqwest::Client::builder()
+// Translation traffic follows the OS/environment proxy by default. A user
+// supplied proxy applies only to translation, not the configured AI endpoint.
+fn translation_client(proxy: Option<&str>) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(6))
         .timeout(std::time::Duration::from_secs(12))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let res = client
-        .get(&url)
-        .header("User-Agent", "QuickDesk/0.1")
-        .send()
-        .await
-        .map_err(|e| format!("网络请求失败: {e}"))?;
-    if !res.status().is_success() {
-        return Err(format!("HTTP {}", res.status().as_u16()));
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36");
+    if let Some(value) = proxy.map(str::trim).filter(|s| !s.is_empty()) {
+        if value == "direct" {
+            builder = builder.no_proxy();
+        } else {
+            let url = reqwest::Url::parse(value).map_err(|_| "代理地址格式错误".to_string())?;
+            if !matches!(url.scheme(), "http" | "https" | "socks5" | "socks5h")
+                || url.host_str().is_none() || !url.username().is_empty() || url.password().is_some()
+            {
+                return Err("请输入无账号密码的 HTTP 或 SOCKS5 代理地址".into());
+            }
+            builder = builder.proxy(reqwest::Proxy::all(value).map_err(|_| "代理地址无效".to_string())?);
+        }
     }
-    res.text().await.map_err(|e| e.to_string())
+    builder.build().map_err(|_| "翻译网络客户端初始化失败".to_string())
 }
 
-/// Built-in multi-source China-accessible translator (Bing/Edge -> Youdao -> MyMemory).
+fn translation_network_error(error: reqwest::Error) -> String {
+    // Do not echo request URLs, selected text, or credentials into diagnostics.
+    if error.is_timeout() {
+        "请求超时".into()
+    } else if error.is_connect() {
+        "连接失败（DNS、TLS、代理或网络不可达）".into()
+    } else if error.is_decode() {
+        "响应格式错误".into()
+    } else {
+        format!("网络请求失败: {}", error.without_url())
+    }
+}
+
+async fn translation_response(request: reqwest::RequestBuilder) -> Result<reqwest::Response, String> {
+    let response = request.send().await.map_err(translation_network_error)?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(match status.as_u16() {
+            401 | 403 => format!("HTTP {}（接口拒绝或鉴权失效）", status.as_u16()),
+            429 => "HTTP 429（请求频率或额度限制）".into(),
+            _ => format!("HTTP {}", status.as_u16()),
+        });
+    }
+    Ok(response)
+}
+
+async fn translation_json(request: reqwest::RequestBuilder) -> Result<serde_json::Value, String> {
+    translation_response(request).await?.json().await.map_err(translation_network_error)
+}
+
 #[tauri::command]
-async fn builtin_translate(text: String, target: String, provider: Option<String>) -> Result<String, String> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return Err("没有可翻译的内容".to_string());
+async fn http_get_proxy(url: String, proxy_url: Option<String>) -> Result<String, String> {
+    let client = translation_client(proxy_url.as_deref())?;
+    translation_response(client.get(&url)).await?.text().await.map_err(translation_network_error)
+}
+
+fn parse_mymemory(json: &serde_json::Value) -> Result<String, String> {
+    let status = json.get("responseStatus").and_then(|value| {
+        value.as_u64().or_else(|| value.as_str().and_then(|s| s.parse().ok()))
+    });
+    if status != Some(200) {
+        return Err(match status {
+            Some(429) => "MyMemory 免费额度或频率限制".into(),
+            Some(code) => format!("MyMemory 服务错误码 {code}"),
+            None => "MyMemory 响应缺少状态码".into(),
+        });
     }
+    nonempty(json.pointer("/responseData/translatedText").and_then(|v| v.as_str()))
+}
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(4))
-        .build()
-        .map_err(|e| e.to_string())?;
+fn nonempty(value: Option<&str>) -> Result<String, String> {
+    value.map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
+        .ok_or_else(|| "接口未返回有效译文".into())
+}
 
-    let is_zh = target == "zh";
+async fn translate_with_provider(client: &reqwest::Client, provider: &str, text: &str, target: &str) -> Result<String, String> {
+    let zh = target == "zh";
+    match provider {
+        "mymemory" => {
+            let pair = if zh { "en|zh-CN" } else { "zh-CN|en" };
+            let json = translation_json(client.get("https://api.mymemory.translated.net/get")
+                .query(&[("q", text), ("langpair", pair)])).await?;
+            parse_mymemory(&json)
+        }
+        "google" => {
+            let json = translation_json(client.get("https://translate.googleapis.com/translate_a/single")
+                .query(&[("client", "gtx"), ("sl", "auto"), ("tl", if zh { "zh-CN" } else { "en" }), ("dt", "t"), ("q", text)])).await?;
+            let translated = json.get(0).and_then(|v| v.as_array())
+                .map(|parts| parts.iter().filter_map(|p| p.get(0).and_then(|v| v.as_str())).collect::<Vec<_>>().join(""));
+            nonempty(translated.as_deref())
+        }
+        "edge" => {
+            let token = translation_response(client.get("https://edge.microsoft.com/translate/auth")).await
+                .map_err(|err| format!("获取 Edge 翻译令牌失败: {err}"))?
+                .text().await.map_err(translation_network_error)?;
+            if token.trim().split('.').count() != 3 {
+                return Err("Edge 翻译令牌无效，网页接口可能已变更".into());
+            }
+            let lang = if zh { "zh-Hans" } else { "en" };
+            let json = translation_json(client.post("https://api-edge.cognitive.microsofttranslator.com/translate")
+                .query(&[("api-version", "3.0"), ("to", lang)])
+                .bearer_auth(token.trim())
+                .json(&serde_json::json!([{ "Text": text }]))).await?;
+            nonempty(json.pointer("/0/translations/0/text").and_then(|v| v.as_str()))
+        }
+        "youdao" => {
+            let json = translation_json(client.get("https://fanyi.youdao.com/translate")
+                .query(&[("doctype", "json"), ("type", if zh { "EN2ZH_CN" } else { "ZH_CN2EN" }), ("i", text)])).await?;
+            if let Some(code) = json.get("errorCode") {
+                if code.as_i64() != Some(0) && code.as_str() != Some("0") {
+                    return Err("有道网页接口拒绝请求或已变更".into());
+                }
+            }
+            let output = json.get("translateResult").and_then(|v| v.as_array())
+                .map(|paras| paras.iter().filter_map(|p| p.as_array())
+                    .map(|segs| segs.iter().filter_map(|s| s.get("tgt").and_then(|v| v.as_str())).collect::<Vec<_>>().join(""))
+                    .collect::<Vec<_>>().join("\n"));
+            nonempty(output.as_deref())
+        }
+        _ => Err("不支持的翻译源".into()),
+    }
+}
+
+#[tauri::command]
+async fn builtin_translate(text: String, target: String, provider: Option<String>, proxy_url: Option<String>) -> Result<String, String> {
+    let text = text.trim();
+    if text.is_empty() { return Err("没有可翻译的内容".into()); }
+    if !matches!(target.as_str(), "zh" | "en") { return Err("不支持的目标语言".into()); }
     let provider = provider.as_deref().unwrap_or("builtin");
-    if !matches!(provider, "builtin" | "edge" | "youdao" | "mymemory" | "google") {
-        return Err("不支持的翻译源".into());
-    }
-
-    // Edge web endpoint (best effort, not an official supported API).
-    if matches!(provider, "builtin" | "edge") {
-    if let Ok(auth_res) = client
-        .get("https://edge.microsoft.com/translate/auth")
-        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
-        .send()
-        .await
-    {
-        if auth_res.status().is_success() {
-            if let Ok(token) = auth_res.text().await {
-                let to_lang = if is_zh { "zh-Hans" } else { "en" };
-                let url = format!(
-                    "https://api-edge.cognitive.microsofttranslator.com/translate?from=&to={to_lang}&api-version=3.0"
-                );
-                if let Ok(tr_res) = client
-                    .post(&url)
-                    .header("Authorization", format!("Bearer {}", token.trim()))
-                    .header("Content-Type", "application/json")
-                    .json(&serde_json::json!([{ "Text": trimmed }]))
-                    .send()
-                    .await
-                {
-                    if tr_res.status().is_success() {
-                        if let Ok(json) = tr_res.json::<serde_json::Value>().await {
-                            if let Some(out) = json
-                                .get(0)
-                                .and_then(|v| v.get("translations"))
-                                .and_then(|v| v.get(0))
-                                .and_then(|v| v.get("text"))
-                                .and_then(|v| v.as_str())
-                            {
-                                let cleaned = out.trim();
-                                if !cleaned.is_empty() {
-                                    return Ok(cleaned.to_string());
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    let client = translation_client(proxy_url.as_deref())?;
+    let sources: &[&str] = if provider == "builtin" {
+        &["mymemory", "google", "edge", "youdao"]
+    } else {
+        std::slice::from_ref(&provider)
+    };
+    let mut failures = Vec::new();
+    for &source in sources {
+        match translate_with_provider(&client, source, text, &target).await {
+            Ok(output) => return Ok(output),
+            Err(error) => failures.push(format!("{source}: {error}")),
         }
     }
+    Err(failures.join("\n"))
+}
 
-    }
-    // Youdao web endpoint.
-    if matches!(provider, "builtin" | "youdao") {
-    if let Ok(yd_res) = client
-        .get("https://fanyi.youdao.com/translate")
-        .query(&[("doctype", "json"), ("type", if is_zh { "EN2ZH_CN" } else { "ZH_CN2EN" }), ("i", trimmed)])
-        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
-        .send()
-        .await
-    {
-        if yd_res.status().is_success() {
-            if let Ok(json) = yd_res.json::<serde_json::Value>().await {
-                if let Some(paras) = json.get("translateResult").and_then(|v| v.as_array()) {
-                    let mut lines = Vec::new();
-                    for p in paras {
-                        if let Some(segs) = p.as_array() {
-                            let line: String = segs
-                                .iter()
-                                .filter_map(|s| s.get("tgt").and_then(|t| t.as_str()))
-                                .collect();
-                            if !line.trim().is_empty() {
-                                lines.push(line);
-                            }
-                        }
-                    }
-                    let joined = lines.join("\n").trim().to_string();
-                    if !joined.is_empty() {
-                        return Ok(joined);
-                    }
-                }
-            }
+#[cfg(test)]
+mod translation_tests {
+    use super::*;
+    #[test]
+    fn parses_mymemory_status_and_rejects_quota_errors() {
+        for status in [serde_json::json!(200), serde_json::json!("200")] {
+            let json = serde_json::json!({"responseStatus":status,"responseData":{"translatedText":"早上好"}});
+            assert_eq!(parse_mymemory(&json).unwrap(), "早上好");
         }
+        let error = serde_json::json!({"responseStatus":429,"responseData":{"translatedText":"quota exceeded"}});
+        assert!(parse_mymemory(&error).is_err());
     }
-
+    #[test]
+    fn rejects_proxy_credentials_and_invalid_schemes() {
+        assert!(translation_client(Some("http://user:pass@localhost:7897")).is_err());
+        assert!(translation_client(Some("ftp://localhost:7897")).is_err());
+        assert!(translation_client(Some("direct")).is_ok());
     }
-    // MyMemory public API.
-    if matches!(provider, "builtin" | "mymemory") {
-    let langpair = if is_zh { "en|zh-CN" } else { "zh-CN|en" };
-    if let Ok(mm_res) = client
-        .get("https://api.mymemory.translated.net/get")
-        .query(&[("q", trimmed), ("langpair", langpair)])
-        .send()
-        .await
-    {
-        if mm_res.status().is_success() {
-            if let Ok(json) = mm_res.json::<serde_json::Value>().await {
-                if json.get("responseStatus").and_then(|v| v.as_i64()) == Some(200) {
-                if let Some(out) = json
-                    .get("responseData")
-                    .and_then(|v| v.get("translatedText"))
-                    .and_then(|v| v.as_str())
-                {
-                    let cleaned = out.trim();
-                    if !cleaned.is_empty() {
-                        return Ok(cleaned.to_string());
-                    }
-                }
-            }
-        }
-    }
-
-    }
-    }
-    // Google web endpoint (best effort; availability depends on network and provider).
-    if matches!(provider, "builtin" | "google") {
-        if let Ok(response) = client.get("https://translate.googleapis.com/translate_a/single")
-            .query(&[("client", "gtx"), ("sl", "auto"), ("tl", if is_zh { "zh-CN" } else { "en" }), ("dt", "t"), ("q", trimmed)])
-            .send().await {
-            if response.status().is_success() {
-                if let Ok(json) = response.json::<serde_json::Value>().await {
-                    if let Some(parts) = json.get(0).and_then(|v| v.as_array()) {
-                        let output = parts.iter().filter_map(|v| v.get(0).and_then(|v| v.as_str())).collect::<Vec<_>>().join("");
-                        if !output.trim().is_empty() { return Ok(output); }
-                    }
-                }
-            }
-        }
-    }
-    Err("所选翻译服务暂不可用，请检查网络、额度或切换翻译源".to_string())
 }
 
 #[tauri::command]

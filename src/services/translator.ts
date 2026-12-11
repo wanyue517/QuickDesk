@@ -5,6 +5,7 @@ export interface TranslationOptions {
   provider: 'builtin' | 'edge' | 'youdao' | 'mymemory' | 'google' | 'ai' | 'custom'
   targetLang: 'auto' | 'zh' | 'en'
   customUrl?: string
+  proxyUrl?: string
   aiConfig?: AiRequestConfig
 }
 
@@ -64,10 +65,10 @@ export function detectTargetLanguage(text: string, pref: 'auto' | 'zh' | 'en'): 
   return ratio > 0.25 ? 'en' : 'zh'
 }
 
-async function httpGetText(url: string): Promise<string> {
+async function httpGetText(url: string, proxyUrl?: string): Promise<string> {
   if (isTauriRuntime()) {
     const { invoke } = await import('@tauri-apps/api/core')
-    return invoke<string>('http_get_proxy', { url })
+    return invoke<string>('http_get_proxy', { url, proxyUrl: proxyUrl?.trim() || null })
   }
   const res = await fetch(url)
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -99,7 +100,7 @@ export function splitTranslationText(text: string, maxBytes = 450): string[] {
   return chunks
 }
 
-async function translateBuiltin(text: string, target: 'zh' | 'en', provider: FreeProvider): Promise<string> {
+async function translateBuiltin(text: string, target: 'zh' | 'en', provider: FreeProvider, proxyUrl?: string): Promise<string> {
   const trimmed = text.trim()
   if (provider === 'builtin' && target === 'zh' && OFFLINE_DICT[trimmed.toLowerCase()]) {
     return OFFLINE_DICT[trimmed.toLowerCase()]!
@@ -110,7 +111,7 @@ async function translateBuiltin(text: string, target: 'zh' | 'en', provider: Fre
     if (!chunk.trim()) { results.push(chunk); continue }
     if (isTauriRuntime()) {
       const { invoke } = await import('@tauri-apps/api/core')
-      const translated = await invoke<string>('builtin_translate', { text: chunk, target, provider })
+      const translated = await invoke<string>('builtin_translate', { text: chunk, target, provider, proxyUrl: proxyUrl?.trim() || null })
       if (!translated?.trim()) throw new Error('翻译服务返回空结果')
       results.push(translated)
     } else {
@@ -200,7 +201,7 @@ export async function translateText(
             .replaceAll('{text}', encodeURIComponent(clean))
             .replaceAll('{to}', target)
         : `${endpoint}${endpoint.includes('?') ? '&' : '?'}text=${encodeURIComponent(clean)}&to=${target}`
-      const raw = await httpGetText(url)
+      const raw = await httpGetText(url, options.proxyUrl)
       let out = raw.trim()
       if (out.startsWith('{') || out.startsWith('[')) {
         const parsed = JSON.parse(out) as Record<string, unknown>
@@ -217,7 +218,7 @@ export async function translateText(
         translatedText: '',
         detectedDirection: direction,
         providerLabel: '自定义翻译',
-        error: err instanceof Error ? err.message : '自定义翻译接口请求失败',
+        error: err instanceof Error ? err.message : String(err),
       }
     }
   }
@@ -226,7 +227,7 @@ export async function translateText(
   const provider = options.provider
   if (!Object.prototype.hasOwnProperty.call(freeLabels, provider)) return { ok: false, translatedText: '', detectedDirection: direction, providerLabel: '翻译', error: '不支持的翻译源' }
   try {
-    const translated = await translateBuiltin(clean, target, provider)
+    const translated = await translateBuiltin(clean, target, provider, options.proxyUrl)
     return {
       ok: true,
       translatedText: translated,

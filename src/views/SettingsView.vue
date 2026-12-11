@@ -12,6 +12,7 @@ import { useAppStore } from '@/stores/useAppStore'
 import { useDataStore, createDefaultSettings } from '@/stores/useDataStore'
 import { isTauriRuntime, nativeBridge } from '@/services/bridge'
 import { testAiConnection, type AiTestResult } from '@/services/aiClient'
+import { translateText } from '@/services/translator'
 import {
   availableUpdate,
   checkForAppUpdate,
@@ -52,6 +53,26 @@ const translationTargetOptions = [
   { value: 'zh', label: '始终译为中文' },
   { value: 'en', label: '始终译为英文' },
 ]
+
+const translationTesting = ref(false)
+const translationTestResult = ref<{ ok: boolean; message: string } | null>(null)
+async function testTranslation() {
+  if (translationTesting.value) return
+  translationTesting.value = true
+  translationTestResult.value = null
+  const settings = { ...dataStore.settings }
+  try {
+    const target = settings.translationTargetLang === 'en' ? 'en' : 'zh'
+    const result = await translateText(target === 'en' ? '早上好，今天过得怎么样？' : 'Good morning, how are you today?', {
+      provider: settings.translationProvider, targetLang: target,
+      customUrl: settings.customTranslationUrl, proxyUrl: settings.translationProxyUrl,
+      aiConfig: { baseUrl: settings.aiBaseUrl, model: settings.aiModel, timeoutMs: settings.aiTimeoutMs },
+    })
+    translationTestResult.value = { ok: result.ok, message: result.ok ? result.translatedText : result.error || '翻译失败' }
+  } catch (error) {
+    translationTestResult.value = { ok: false, message: error instanceof Error ? error.message : String(error) }
+  } finally { translationTesting.value = false }
+}
 
 async function toggleGlobalSelection(val: boolean) {
   if (isTauriRuntime()) {
@@ -590,6 +611,11 @@ function confirmRestore() {
               />
             </div>
 
+            <div v-if="dataStore.settings.translationProvider !== 'ai'" class="pt-2.5 border-t border-border/60 space-y-1.5">
+              <label class="block text-[12px] text-muted-foreground">翻译网络代理（可选）</label>
+              <QdInput :model-value="dataStore.settings.translationProxyUrl" placeholder="留空：系统代理；direct：直连" @update:model-value="dataStore.updateSettings({ translationProxyUrl: $event })" />
+              <p class="text-[12px] text-muted-foreground">也可填写 HTTP 或 SOCKS5 代理，例如 http://127.0.0.1:7897。仅用于非 AI 翻译，不填写账号密码。</p>
+            </div>
             <p v-if="['builtin', 'edge', 'youdao', 'mymemory', 'google'].includes(dataStore.settings.translationProvider)" class="text-[12px] text-muted-foreground">在线翻译会向对应服务发送选中的文本，免费接口可能限额或暂时不可用。</p>
             <div
               v-if="dataStore.settings.translationProvider === 'custom'"
@@ -601,6 +627,10 @@ function confirmRestore() {
                 placeholder="https://example.com/translate?q={text}&to={to}"
                 @update:model-value="dataStore.updateSettings({ customTranslationUrl: $event })"
               />
+            </div>
+            <div class="pt-2.5 border-t border-border/60 space-y-2">
+              <QdButton variant="secondary" size="sm" :loading="translationTesting" @click="testTranslation">测试当前翻译源</QdButton>
+              <div v-if="translationTestResult" class="text-[12px] whitespace-pre-wrap break-words select-text" :class="translationTestResult.ok ? 'text-success' : 'text-destructive'">{{ translationTestResult.message }}</div>
             </div>
           </div>
         </template>
@@ -719,7 +749,7 @@ function confirmRestore() {
           <div class="space-y-3">
             <div class="p-3 bg-card border border-border rounded-[var(--radius)] space-y-1">
               <div class="text-[14px] font-semibold text-foreground">QuickDesk</div>
-              <div class="text-[12px] text-muted-foreground">版本 0.1.21</div>
+              <div class="text-[12px] text-muted-foreground">版本 0.1.22</div>
               <p class="text-[12px] text-muted-foreground leading-[18px]">
                 轻量、快速的个人桌面笔记与效率工具。
               </p>

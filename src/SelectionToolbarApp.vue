@@ -147,6 +147,7 @@ async function runTranslate() {
     provider: dataStore.settings.translationProvider,
     targetLang: dataStore.settings.translationTargetLang,
     customUrl: dataStore.settings.customTranslationUrl,
+    proxyUrl: dataStore.settings.translationProxyUrl,
     aiConfig: {
       baseUrl: dataStore.settings.aiBaseUrl,
       model: dataStore.settings.aiModel,
@@ -329,7 +330,7 @@ onBeforeUnmount(() => {
           <span>翻译中…</span>
         </div>
 
-        <div v-else-if="translateError" class="max-h-36 overflow-y-auto break-words text-[13px] leading-[20px] text-destructive">
+        <div v-else-if="translateError" class="max-h-36 overflow-y-auto whitespace-pre-wrap break-words text-[13px] leading-[20px] text-destructive select-text">
           {{ translateError }}
         </div>
 

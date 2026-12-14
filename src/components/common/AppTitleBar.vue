@@ -87,8 +87,7 @@ function handleNewSelect(id: string) {
   } else if (id === 'reminder') {
     appStore.openReminderForm()
   } else if (id === 'calendar') {
-    const entry = dataStore.createCalendarEntry({ localDate: appStore.activeCalendarDate })
-    appStore.openCalendarEntryEditor(entry.id, entry.localDate)
+    appStore.openCalendarJournalForm()
   } else if (id.startsWith('tpl_')) {
     const tplId = id.replace('tpl_', '')
     const tpl = NOTE_TEMPLATES.find((t) => t.id === tplId)

@@ -277,49 +277,49 @@ function kindLabel(kind: CalendarJournal['kind']) {
               自定义区间
             </QdButton>
           </div>
- 
-        <div v-if="plannerMode === 'custom'" class="flex items-center gap-2 flex-wrap">
-          <QdDatePicker v-model="customStart" placeholder="开始日期" class="h-8" @update:model-value="applyCustomRange" />
-          <span class="text-[13px] text-muted-foreground">至</span>
-          <QdDatePicker v-model="customEnd" placeholder="结束日期" class="h-8" @update:model-value="applyCustomRange" />
-        </div>
 
-        <div class="flex items-center gap-2 flex-wrap">
-          <div class="flex-1 min-w-[140px]">
-            <QdInput
-              v-model="titleInput"
-              placeholder="记事名称"
-              aria-label="记事名称"
-              class="h-8 text-[14px]"
+          <div v-if="plannerMode === 'custom'" class="flex items-center gap-2 flex-wrap">
+            <QdDatePicker v-model="customStart" placeholder="开始日期" class="h-8" @update:model-value="applyCustomRange" />
+            <span class="text-[13px] text-muted-foreground">至</span>
+            <QdDatePicker v-model="customEnd" placeholder="结束日期" class="h-8" @update:model-value="applyCustomRange" />
+          </div>
+
+          <div class="flex items-center gap-2 flex-wrap">
+            <div class="flex-1 min-w-[140px]">
+              <QdInput
+                v-model="titleInput"
+                placeholder="记事名称"
+                aria-label="记事名称"
+                class="h-8 text-[14px]"
+              />
+            </div>
+            <QdDatePicker
+              v-model="extraDateToAdd"
+              placeholder="+ 增加日期"
+              class="h-8 shrink-0"
+              @update:model-value="addDateToPlan"
             />
           </div>
-          <QdDatePicker
-            v-model="extraDateToAdd"
-            placeholder="+ 增加日期"
-            class="h-8 shrink-0"
-            @update:model-value="addDateToPlan"
-          />
-        </div>
 
-        <!-- Editable Dates List inside this Journal -->
-        <p v-if="rangeError" class="text-[13px] text-destructive">{{ rangeError }}</p>
-        <div class="flex flex-wrap gap-1.5 pt-0.5">
-          <span
-            v-for="d in selectedDates"
-            :key="d"
-            class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-muted text-[12px] text-foreground tabular-nums"
-          >
-            <span>{{ formatShortMonthDay(d) }}</span>
-            <button
-              type="button"
-              aria-label="移除日期"
-              class="text-muted-foreground hover:text-destructive cursor-pointer"
-              @click="removeDateFromPlan(d)"
+          <!-- Editable Dates List inside this Journal -->
+          <p v-if="rangeError" class="text-[13px] text-destructive">{{ rangeError }}</p>
+          <div class="flex flex-wrap gap-1.5 pt-0.5">
+            <span
+              v-for="d in selectedDates"
+              :key="d"
+              class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-muted text-[12px] text-foreground tabular-nums"
             >
-              <X class="w-3.5 h-3.5" />
-            </button>
-          </span>
-        </div>
+              <span>{{ formatShortMonthDay(d) }}</span>
+              <button
+                type="button"
+                aria-label="移除日期"
+                class="text-muted-foreground hover:text-destructive cursor-pointer"
+                @click="removeDateFromPlan(d)"
+              >
+                <X class="w-3.5 h-3.5" />
+              </button>
+            </span>
+          </div>
 
         </div>
         <div class="shrink-0 flex items-center justify-between gap-2 pt-2 mt-2 border-t border-border/60">
@@ -329,12 +329,12 @@ function kindLabel(kind: CalendarJournal['kind']) {
           <div class="flex items-center gap-2">
             <QdButton variant="secondary" size="sm" @click="appStore.closeCalendarJournalForm()">取消</QdButton>
             <QdButton
-            variant="primary"
-            size="sm"
-            :disabled="Boolean(rangeError) || selectedDates.length === 0"
-            @click="createJournal"
-          >
-            创建记事
+              variant="primary"
+              size="sm"
+              :disabled="Boolean(rangeError) || selectedDates.length === 0"
+              @click="createJournal"
+            >
+              创建记事
             </QdButton>
           </div>
         </div>

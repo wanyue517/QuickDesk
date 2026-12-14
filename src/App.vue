@@ -110,8 +110,7 @@ function onGlobalKeydown(e: KeyboardEvent) {
       if (appStore.activeTab === 'reminders') {
         appStore.openReminderForm()
       } else if (appStore.activeTab === 'calendar') {
-        const entry = dataStore.createCalendarEntry({ localDate: appStore.activeCalendarDate })
-        appStore.openCalendarEntryEditor(entry.id, entry.localDate)
+        appStore.openCalendarJournalForm()
       } else if (appStore.activeTab === 'todos') {
         appStore.navigateTab('todos')
       } else {

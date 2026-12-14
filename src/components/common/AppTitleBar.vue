@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   Search,
   Plus,
@@ -7,6 +7,8 @@ import {
   Pin,
   PinOff,
   Minus,
+  Square,
+  Copy,
   Feather,
   ArrowDownCircle,
 } from 'lucide-vue-next'
@@ -15,7 +17,7 @@ import QdTooltip from '@/components/ui/QdTooltip.vue'
 import QdDropdown, { type DropdownActionItem } from '@/components/ui/QdDropdown.vue'
 import { useAppStore } from '@/stores/useAppStore'
 import { useDataStore } from '@/stores/useDataStore'
-import { nativeBridge } from '@/services/bridge'
+import { isTauriRuntime, nativeBridge } from '@/services/bridge'
 import { availableUpdate } from '@/services/updater'
 import { NOTE_TEMPLATES } from '@/utils/markdown'
 
@@ -23,6 +25,47 @@ const appStore = useAppStore()
 const dataStore = useDataStore()
 
 const isPinned = computed(() => dataStore.settings.alwaysOnTop)
+const isMaximized = ref(false)
+const maximizePending = ref(false)
+const isNative = isTauriRuntime()
+let maximizeRevision = 0
+
+async function refreshMaximized() {
+  if (!isNative) return
+  const revision = ++maximizeRevision
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window')
+    const maximized = await getCurrentWindow().isMaximized()
+    if (revision === maximizeRevision) isMaximized.value = maximized
+  } catch {
+    // Ignore transient native window state errors during resize or shutdown.
+  }
+}
+
+async function toggleMaximize() {
+  if (!isNative || maximizePending.value) return
+  maximizePending.value = true
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window')
+    await getCurrentWindow().toggleMaximize()
+    await refreshMaximized()
+  } catch {
+    appStore.showToast('窗口大小切换失败，请重试', { variant: 'destructive' })
+  } finally {
+    maximizePending.value = false
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('resize', refreshMaximized)
+  window.addEventListener('focus', refreshMaximized)
+  void refreshMaximized()
+})
+onBeforeUnmount(() => {
+  ++maximizeRevision
+  window.removeEventListener('resize', refreshMaximized)
+  window.removeEventListener('focus', refreshMaximized)
+})
 
 const newItems: DropdownActionItem[] = [
   { id: 'note', label: '新建笔记', shortcut: 'Ctrl+N' },
@@ -174,6 +217,19 @@ function onTitleBarMouseDown(e: MouseEvent) {
           @click="handleHide"
         >
           <Minus class="w-4 h-4 text-muted-foreground" :stroke-width="1.75" />
+        </QdButton>
+      </QdTooltip>
+
+      <QdTooltip v-if="isNative" :content="isMaximized ? '还原窗口' : '最大化'">
+        <QdButton
+          variant="ghost"
+          size="icon"
+          :aria-label="isMaximized ? '还原窗口' : '最大化'"
+          :disabled="maximizePending"
+          @click="toggleMaximize"
+        >
+          <Copy v-if="isMaximized" class="w-4 h-4 text-muted-foreground" :stroke-width="1.75" />
+          <Square v-else class="w-4 h-4 text-muted-foreground" :stroke-width="1.75" />
         </QdButton>
       </QdTooltip>
     </div>

@@ -40,6 +40,7 @@ export const useAppStore = defineStore('app', () => {
   const activeCalendarDate = ref<string>(todayLocalDate())
   const activeCalendarEntryId = ref<string | null>(null)
   const activeJournalId = ref<string | null>(null)
+  const creatingCalendarJournal = ref(false)
   const activeClipboardId = ref<string | null>(null)
   const secondarySidebarCollapsed = ref(false)
   const activeSettingsSection = ref<
@@ -79,6 +80,7 @@ export const useAppStore = defineStore('app', () => {
   }
 
   function navigateTab(tab: NavTab) {
+    creatingCalendarJournal.value = false
     if (activeTab.value !== 'settings') {
       previousTab.value = activeTab.value
     }
@@ -118,7 +120,19 @@ export const useAppStore = defineStore('app', () => {
     }
   }
 
+  function openCalendarJournalForm() {
+    if (activeTab.value !== 'calendar') navigateTab('calendar')
+    activeTab.value = 'calendar'
+    currentPage.value = 'U10'
+    creatingCalendarJournal.value = true
+  }
+
+  function closeCalendarJournalForm() {
+    creatingCalendarJournal.value = false
+  }
+
   function openCalendarJournal(journalId: string) {
+    creatingCalendarJournal.value = false
     activeTab.value = 'calendar'
     activeJournalId.value = journalId
     currentPage.value = 'U10'
@@ -183,6 +197,7 @@ export const useAppStore = defineStore('app', () => {
   }
 
   function openCalendarEntryEditor(entryId: string, localDate?: string) {
+    creatingCalendarJournal.value = false
     activeTab.value = 'calendar'
     if (localDate) activeCalendarDate.value = localDate
     activeCalendarEntryId.value = entryId
@@ -191,6 +206,7 @@ export const useAppStore = defineStore('app', () => {
   }
 
   function openCalendarBatch() {
+    creatingCalendarJournal.value = false
     activeTab.value = 'calendar'
     currentPage.value = 'U12'
     void syncWindowMode()
@@ -331,6 +347,7 @@ export const useAppStore = defineStore('app', () => {
     activeCalendarDate,
     activeCalendarEntryId,
     activeJournalId,
+    creatingCalendarJournal,
     activeClipboardId,
     secondarySidebarCollapsed,
     activeSettingsSection,
@@ -352,6 +369,8 @@ export const useAppStore = defineStore('app', () => {
     openReminderForm,
     openCalendarEntryEditor,
     openCalendarJournal,
+    openCalendarJournalForm,
+    closeCalendarJournalForm,
     openCalendarBatch,
     openClipboardDetail,
     openSettings,

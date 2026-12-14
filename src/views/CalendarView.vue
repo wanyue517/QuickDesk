@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { CalendarDays, CalendarPlus, Trash2, X } from 'lucide-vue-next'
+import { computed, ref, watch } from 'vue'
+import { CalendarDays, CalendarPlus, PanelLeftClose, PanelLeftOpen, Trash2, X } from 'lucide-vue-next'
 import MasterDetailShell from '@/components/common/MasterDetailShell.vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import EmptyErrorState from '@/components/common/EmptyErrorState.vue'
@@ -29,7 +29,7 @@ type RangePresetMode = 'week' | 'month' | 'custom'
 const appStore = useAppStore()
 const dataStore = useDataStore()
 
-const showPlanner = ref(false)
+const showPlanner = computed(() => appStore.creatingCalendarJournal)
 const plannerMode = ref<RangePresetMode>('week')
 const selectedDates = ref<string[]>(getFullWeekDates(0))
 const customStart = ref<string | null>(todayLocalDate())
@@ -37,7 +37,8 @@ const customEnd = ref<string | null>(todayLocalDate())
 const extraDateToAdd = ref<string | null>(null)
 const titleInput = ref('')
 
-const hasDetail = computed(() => Boolean(appStore.activeJournalId))
+const rangeError = ref<string | null>(null)
+const hasDetail = computed(() => showPlanner.value || Boolean(appStore.activeJournalId))
 
 const journals = computed(() => dataStore.activeCalendarJournals)
 
@@ -55,6 +56,7 @@ function defaultTitleFor(mode: RangePresetMode, dates: string[]): string {
 
 function selectPlannerPreset(mode: RangePresetMode) {
   plannerMode.value = mode
+  rangeError.value = null
   if (mode === 'week') {
     selectedDates.value = getFullWeekDates(0)
   } else if (mode === 'month') {
@@ -66,19 +68,27 @@ function selectPlannerPreset(mode: RangePresetMode) {
 }
 
 function openPlanner() {
-  showPlanner.value = !showPlanner.value
-  if (showPlanner.value && !titleInput.value) {
-    titleInput.value = defaultTitleFor(plannerMode.value, selectedDates.value)
-  }
+  appStore.openCalendarJournalForm()
 }
 
+watch(showPlanner, (open) => {
+  if (!open) return
+  customStart.value = todayLocalDate()
+  customEnd.value = todayLocalDate()
+  extraDateToAdd.value = null
+  selectPlannerPreset('week')
+}, { immediate: true })
+
 function applyCustomRange() {
-  if (!customStart.value || !customEnd.value) return
-  const res = enumerateBatchDates(customStart.value, customEnd.value, [1, 2, 3, 4, 5, 6, 7])
-  if (!res.error) {
-    selectedDates.value = res.dates
-    titleInput.value = defaultTitleFor('custom', selectedDates.value)
+  if (!customStart.value || !customEnd.value) {
+    rangeError.value = '请选择完整的日期区间'
+    selectedDates.value = []
+    return
   }
+  const res = enumerateBatchDates(customStart.value, customEnd.value, [1, 2, 3, 4, 5, 6, 7])
+  rangeError.value = res.error
+  selectedDates.value = res.error ? [] : res.dates
+  if (!res.error) titleInput.value = defaultTitleFor('custom', selectedDates.value)
 }
 
 function removeDateFromPlan(d: string) {
@@ -94,14 +104,13 @@ function addDateToPlan(d: string | null) {
 }
 
 function createJournal() {
-  if (selectedDates.value.length === 0) return
+  if (rangeError.value || selectedDates.value.length === 0) return
   const title = titleInput.value.trim() || defaultTitleFor(plannerMode.value, selectedDates.value)
   const created = dataStore.createCalendarJournal({
     title,
     kind: plannerMode.value,
     dates: selectedDates.value,
   })
-  showPlanner.value = false
   titleInput.value = ''
   appStore.openCalendarJournal(created.id)
   appStore.registerUndo(
@@ -159,109 +168,17 @@ function kindLabel(kind: CalendarJournal['kind']) {
     <template #list="{ isSidebar }">
       <PageHeader title="日历记事" :subtitle="`${journals.length}`">
         <template #actions>
-          <QdButton variant="primary" size="sm" @click="openPlanner">
+          <QdButton variant="primary" size="sm" title="新建周记 / 月记" aria-label="新建周记 / 月记" @click="openPlanner">
             <CalendarPlus class="w-4 h-4" :stroke-width="1.75" />
             <span v-if="!isSidebar">新建周记 / 月记</span>
           </QdButton>
         </template>
       </PageHeader>
 
-      <!-- Single-Document Journal Creator -->
-      <div
-        v-if="showPlanner"
-        class="shrink-0 mb-3 p-3 bg-card border border-border rounded-[var(--radius)] space-y-2.5 shadow-2xs"
-      >
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <div class="flex items-center gap-1.5">
-            <QdButton
-              :variant="plannerMode === 'week' ? 'primary' : 'secondary'"
-              size="sm"
-              @click="selectPlannerPreset('week')"
-            >
-              本周（周记）
-            </QdButton>
-            <QdButton
-              :variant="plannerMode === 'month' ? 'primary' : 'secondary'"
-              size="sm"
-              @click="selectPlannerPreset('month')"
-            >
-              本月（月记）
-            </QdButton>
-            <QdButton
-              :variant="plannerMode === 'custom' ? 'primary' : 'secondary'"
-              size="sm"
-              @click="selectPlannerPreset('custom')"
-            >
-              自定义区间
-            </QdButton>
-          </div>
-          <button
-            type="button"
-            class="text-[13px] text-muted-foreground hover:text-foreground cursor-pointer"
-            @click="showPlanner = false"
-          >
-            收起
-          </button>
-        </div>
-
-        <div v-if="plannerMode === 'custom'" class="flex items-center gap-2 flex-wrap">
-          <QdDatePicker v-model="customStart" placeholder="开始日期" class="h-8" @update:model-value="applyCustomRange" />
-          <span class="text-[13px] text-muted-foreground">至</span>
-          <QdDatePicker v-model="customEnd" placeholder="结束日期" class="h-8" @update:model-value="applyCustomRange" />
-        </div>
-
-        <div class="flex items-center gap-2">
-          <QdInput
-            v-model="titleInput"
-            placeholder="记事名称"
-            class="h-8 text-[14px]"
-          />
-          <QdDatePicker
-            v-model="extraDateToAdd"
-            placeholder="+ 增加日期"
-            class="h-8 shrink-0"
-            @update:model-value="addDateToPlan"
-          />
-        </div>
-
-        <!-- Editable Dates List inside this Journal -->
-        <div class="max-h-28 overflow-y-auto flex flex-wrap gap-1.5 pt-0.5">
-          <span
-            v-for="d in selectedDates"
-            :key="d"
-            class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-muted text-[12px] text-foreground tabular-nums"
-          >
-            <span>{{ formatShortMonthDay(d) }}</span>
-            <button
-              type="button"
-              aria-label="移除日期"
-              class="text-muted-foreground hover:text-destructive cursor-pointer"
-              @click="removeDateFromPlan(d)"
-            >
-              <X class="w-3.5 h-3.5" />
-            </button>
-          </span>
-        </div>
-
-        <div class="flex items-center justify-between pt-2 border-t border-border/60">
-          <span class="text-[13px] text-muted-foreground tabular-nums">
-            包含 {{ selectedDates.length }} 天
-          </span>
-          <QdButton
-            variant="primary"
-            size="sm"
-            :disabled="selectedDates.length === 0"
-            @click="createJournal"
-          >
-            创建记事
-          </QdButton>
-        </div>
-      </div>
-
       <!-- List of Single Journal Documents -->
       <div class="flex-1 min-h-0 overflow-y-auto -mx-1 px-1">
         <EmptyErrorState
-          v-if="journals.length === 0 && !showPlanner"
+          v-if="journals.length === 0"
           message="暂无日历记事"
           action-label="新建周记 / 月记"
           @action="openPlanner"
@@ -280,7 +197,7 @@ function kindLabel(kind: CalendarJournal['kind']) {
               :class="
                 cn(
                   'group px-3 py-2.5 flex items-center gap-2.5 rounded-[var(--radius)] transition-colors cursor-pointer',
-                  appStore.activeJournalId === journal.id
+                  !showPlanner && appStore.activeJournalId === journal.id
                     ? 'bg-accent text-accent-foreground'
                     : 'hover:bg-muted/70'
                 )
@@ -321,7 +238,110 @@ function kindLabel(kind: CalendarJournal['kind']) {
     </template>
 
     <template #detail="{ collapsed, canCollapse, toggleSidebar }">
+      <div v-if="showPlanner" class="flex-1 min-h-0 min-w-0 flex flex-col">
+        <PageHeader title="新建日历记事" show-back back-label="取消新建" @back="appStore.closeCalendarJournalForm()">
+          <template v-if="canCollapse" #leading>
+            <QdButton
+              variant="ghost"
+              size="icon"
+              :title="collapsed ? '展开列表' : '收起列表'"
+              :aria-label="collapsed ? '展开列表' : '收起列表'"
+              @click="toggleSidebar"
+            >
+              <PanelLeftOpen v-if="collapsed" class="w-[18px] h-[18px] text-muted-foreground" :stroke-width="1.75" />
+              <PanelLeftClose v-else class="w-[18px] h-[18px] text-muted-foreground" :stroke-width="1.75" />
+            </QdButton>
+          </template>
+        </PageHeader>
+        <div class="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <QdButton
+              :variant="plannerMode === 'week' ? 'primary' : 'secondary'"
+              size="sm"
+              @click="selectPlannerPreset('week')"
+            >
+              本周（周记）
+            </QdButton>
+            <QdButton
+              :variant="plannerMode === 'month' ? 'primary' : 'secondary'"
+              size="sm"
+              @click="selectPlannerPreset('month')"
+            >
+              本月（月记）
+            </QdButton>
+            <QdButton
+              :variant="plannerMode === 'custom' ? 'primary' : 'secondary'"
+              size="sm"
+              @click="selectPlannerPreset('custom')"
+            >
+              自定义区间
+            </QdButton>
+          </div>
+ 
+        <div v-if="plannerMode === 'custom'" class="flex items-center gap-2 flex-wrap">
+          <QdDatePicker v-model="customStart" placeholder="开始日期" class="h-8" @update:model-value="applyCustomRange" />
+          <span class="text-[13px] text-muted-foreground">至</span>
+          <QdDatePicker v-model="customEnd" placeholder="结束日期" class="h-8" @update:model-value="applyCustomRange" />
+        </div>
+
+        <div class="flex items-center gap-2 flex-wrap">
+          <div class="flex-1 min-w-[140px]">
+            <QdInput
+              v-model="titleInput"
+              placeholder="记事名称"
+              aria-label="记事名称"
+              class="h-8 text-[14px]"
+            />
+          </div>
+          <QdDatePicker
+            v-model="extraDateToAdd"
+            placeholder="+ 增加日期"
+            class="h-8 shrink-0"
+            @update:model-value="addDateToPlan"
+          />
+        </div>
+
+        <!-- Editable Dates List inside this Journal -->
+        <p v-if="rangeError" class="text-[13px] text-destructive">{{ rangeError }}</p>
+        <div class="flex flex-wrap gap-1.5 pt-0.5">
+          <span
+            v-for="d in selectedDates"
+            :key="d"
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-muted text-[12px] text-foreground tabular-nums"
+          >
+            <span>{{ formatShortMonthDay(d) }}</span>
+            <button
+              type="button"
+              aria-label="移除日期"
+              class="text-muted-foreground hover:text-destructive cursor-pointer"
+              @click="removeDateFromPlan(d)"
+            >
+              <X class="w-3.5 h-3.5" />
+            </button>
+          </span>
+        </div>
+
+        </div>
+        <div class="shrink-0 flex items-center justify-between gap-2 pt-2 mt-2 border-t border-border/60">
+          <span class="text-[13px] text-muted-foreground tabular-nums">
+            包含 {{ selectedDates.length }} 天
+          </span>
+          <div class="flex items-center gap-2">
+            <QdButton variant="secondary" size="sm" @click="appStore.closeCalendarJournalForm()">取消</QdButton>
+            <QdButton
+            variant="primary"
+            size="sm"
+            :disabled="Boolean(rangeError) || selectedDates.length === 0"
+            @click="createJournal"
+          >
+            创建记事
+            </QdButton>
+          </div>
+        </div>
+      </div>
+
       <CalendarJournalEditorView
+        v-else
         :embedded="canCollapse"
         :sidebar-collapsed="collapsed"
         @toggle-sidebar="toggleSidebar"

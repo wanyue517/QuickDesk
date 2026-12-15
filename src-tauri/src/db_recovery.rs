@@ -187,6 +187,30 @@ mod tests {
     }
 
     #[test]
+    fn recovers_prior_committed_wal_state_without_changing_live_database() {
+        let dir = std::env::temp_dir().join(format!("quickdesk-recovery-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        {
+            let conn = Connection::open(dir.join("quickdesk.db")).unwrap();
+            conn.execute_batch("PRAGMA journal_mode=WAL;
+                PRAGMA wal_autocheckpoint=0;
+                CREATE TABLE kv_store (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
+                PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
+            let old = r#"{"notes":[{"id":"old","title":"saved note"}]}"#;
+            let empty = r#"{"notes":[]}"#;
+            conn.execute("INSERT INTO kv_store VALUES('state_v1',?1,'2026-12-10 08:00:00')", [old]).unwrap();
+            conn.execute("UPDATE kv_store SET value=?1, updated_at='2026-12-15 08:00:00' WHERE key='state_v1'", [empty]).unwrap();
+            snapshot_files(&dir, "startup-test").unwrap();
+            let candidate = scan_recovery(dir.clone(), validate_state(empty).unwrap(), vec![]).unwrap().unwrap();
+            assert_eq!(candidate.state["notes"][0]["id"], "old");
+            assert_eq!(candidate.missing_count, 1);
+            let live: String = conn.query_row("SELECT value FROM kv_store WHERE key='state_v1'", [], |r| r.get(0)).unwrap();
+            assert_eq!(live, empty);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn wal_prefix_only_uses_commit_and_matching_salt() {
         let mut wal = vec![0u8; 32 + 3 * 536];
         wal[0..4].copy_from_slice(&0x377f0682u32.to_be_bytes());

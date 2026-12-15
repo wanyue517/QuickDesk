@@ -1,5 +1,6 @@
 mod clipboard;
 mod db;
+mod db_recovery;
 mod secrets;
 mod selection;
 
@@ -31,13 +32,40 @@ fn apply_live_window_settings(app: AppHandle, state: State<SelectionWatcherState
 }
 
 #[tauri::command]
-fn db_load_blob(state: State<DbState>, key: String) -> Result<Option<String>, String> {
-    state.load_blob(&key)
+fn db_load_blob(window: tauri::WebviewWindow, state: State<DbState>, key: String) -> Result<Option<String>, String> {
+    let raw = state.load_blob(&key)?;
+    if key == "state_v1" && window.label() == "main" {
+        if let Some(ref value) = raw { db_recovery::validate_state(value)?; }
+        state.mark_main_loaded();
+    }
+    Ok(raw)
 }
 
 #[tauri::command]
-fn db_save_blob(state: State<DbState>, key: String, value: String) -> Result<(), String> {
+fn db_save_blob(window: tauri::WebviewWindow, state: State<DbState>, key: String, value: String) -> Result<(), String> {
+    if window.label() != "main" || !state.main_loaded() {
+        return Err("历史数据尚未成功读取或当前窗口无写入权限".into());
+    }
+    if key != "state_v1" && key != "settings_v1" {
+        return Err("不允许通过前端直接写入此数据键".into());
+    }
     state.save_blob(&key, &value)
+}
+
+#[tauri::command]
+fn backup_before_update(window: tauri::WebviewWindow, state: State<DbState>) -> Result<(), String> {
+    if window.label() != "main" || !state.main_loaded() { return Err("数据尚未加载，禁止更新".into()); }
+    state.backup_before_update()
+}
+
+#[tauri::command]
+async fn scan_local_recovery(window: tauri::WebviewWindow, state: State<'_, DbState>) -> Result<Option<db_recovery::RecoveryCandidate>, String> {
+    if window.label() != "main" { return Err("仅主窗口可恢复数据".into()); }
+    let current = state.load_blob("state_v1")?.and_then(|s| db_recovery::validate_state(&s).ok()).unwrap_or_else(|| serde_json::json!({"notes":[]}));
+    let history = state.history()?;
+    let dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || db_recovery::scan_recovery(dir, current, history))
+        .await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -584,6 +612,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             db_load_blob,
             db_save_blob,
+            backup_before_update,
+            scan_local_recovery,
             set_window_size_mode,
             write_clipboard_text,
             read_clipboard_text,

@@ -209,12 +209,14 @@ onMounted(async () => {
       captureId.value = ev.payload.captureId
     })
     // Read configuration only; the main window is the sole business-state writer.
-    const saved = await nativeBridge.loadStateBlob<{ settings?: Partial<AppSettings> }>('state_v1')
-    const separate = await nativeBridge.loadStateBlob<Partial<AppSettings>>('settings_v1')
-    if (settingsRevision === 0) {
-      dataStore.settings = migrateServiceSettings({ ...createDefaultSettings(), ...saved?.settings, ...separate })
-      dataStore.applyThemeAndDensity()
-    }
+    try {
+      const saved = await nativeBridge.loadStateBlob<{ settings?: Partial<AppSettings> }>('state_v1')
+      const separate = await nativeBridge.loadStateBlob<Partial<AppSettings>>('settings_v1')
+      if (settingsRevision === 0) {
+        dataStore.settings = migrateServiceSettings({ ...createDefaultSettings(), ...saved?.settings, ...separate })
+        dataStore.applyThemeAndDensity()
+      }
+    } catch { /* Main window retains exclusive write authority and handles load errors. */ }
     await emitTo('main', 'quickdesk://settings-request')
   }
 })

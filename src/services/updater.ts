@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { isTauriRuntime } from './bridge'
+import { useDataStore } from '@/stores/useDataStore'
 
 export interface AvailableUpdateInfo {
   version: string
@@ -107,6 +108,10 @@ export async function downloadAndInstallUpdate(): Promise<boolean> {
   let totalBytes = 0
 
   try {
+    const dataStore = useDataStore()
+    await dataStore.persistNow()
+    const { invoke } = await import('@tauri-apps/api/core')
+    await invoke('backup_before_update')
     await pendingUpdateHandle.downloadAndInstall((event) => {
       if (event.event === 'Started') {
         totalBytes = event.data?.contentLength ?? 0

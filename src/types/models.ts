@@ -361,6 +361,9 @@ export interface BackupPayload {
   reminders: Reminder[]
   calendarEntries: CalendarEntry[]
   calendarBatches: CalendarBatch[]
+  calendarJournals?: CalendarJournal[]
+  aiSessions?: AiSession[]
+  drafts?: Draft[]
   clipboardItems?: ClipboardItem[]
   settings: Partial<AppSettings>
 }

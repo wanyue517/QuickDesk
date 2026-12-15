@@ -224,21 +224,18 @@ export const nativeBridge = {
 
   async loadStateBlob<T>(key: string): Promise<T | null> {
     if (isTauriRuntime()) {
-      try {
-        const raw = await tauriInvoke<string | null>('db_load_blob', { key })
-        return raw ? (JSON.parse(raw) as T) : null
-      } catch {
-        return null
-      }
+      const raw = await tauriInvoke<string | null>('db_load_blob', { key })
+      if (raw === null) return null
+      const value = JSON.parse(raw) as T
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('本地数据格式无效')
+      return value
     }
     if (typeof localStorage !== 'undefined') {
       const raw = localStorage.getItem(`quickdesk_${key}`)
-      if (!raw) return null
-      try {
-        return JSON.parse(raw) as T
-      } catch {
-        return null
-      }
+      if (raw === null) return null
+      const value = JSON.parse(raw) as T
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('本地数据格式无效')
+      return value
     }
     return null
   },

@@ -251,11 +251,15 @@ export const useAppStore = defineStore('app', () => {
   }
 
   function openAiPanel(context?: AiContext | null) {
-    aiContext.value = context ?? {
-      mode: 'global',
-      label: '无上下文',
-      text: '',
-    }
+    // External selections are not attached to a QuickDesk note. Give each
+    // capture its own conversation without treating its ID as an editable source.
+    aiContext.value = context?.sourceType === 'selection' && !context.sourceId
+      ? { ...context, selectionSessionId: createUuid() }
+      : context ?? {
+          mode: 'global',
+          label: '无上下文',
+          text: '',
+        }
     aiPanelOpen.value = true
     void syncWindowMode()
   }

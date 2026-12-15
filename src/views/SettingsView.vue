@@ -89,6 +89,36 @@ const pendingRestoreSummary = ref('')
 const fileInputRef = ref<HTMLInputElement | null>(null)
 
 const excludedAppInput = ref('')
+const recoveryBusy = ref(false)
+type RecoveryCandidate = { state: Parameters<typeof dataStore.mergeRecoveredState>[0]; source: string; updatedAt: string; missingCount: number }
+const recoveryCandidate = ref<RecoveryCandidate | null>(null)
+const recoveryMessage = ref('')
+const recoveryConfirmOpen = ref(false)
+
+async function scanRecovery() {
+  recoveryBusy.value = true
+  recoveryCandidate.value = null
+  recoveryMessage.value = ''
+  try {
+    if (!isTauriRuntime()) throw new Error('仅 Windows 客户端支持本地数据恢复')
+    const { invoke } = await import('@tauri-apps/api/core')
+    recoveryCandidate.value = await invoke<RecoveryCandidate | null>('scan_local_recovery')
+    if (!recoveryCandidate.value) recoveryMessage.value = '本次未发现可恢复的缺失记录。原始副本仍保留。'
+  } catch (err) {
+    recoveryMessage.value = '扫描失败：' + String(err)
+  } finally { recoveryBusy.value = false }
+}
+
+async function confirmRecovery() {
+  if (!recoveryCandidate.value) return
+  recoveryBusy.value = true
+  try {
+    const count = await dataStore.mergeRecoveredState(recoveryCandidate.value.state)
+    recoveryMessage.value = '已恢复 ' + count + ' 项缺失记录，现有记录未覆盖。'
+    recoveryCandidate.value = null
+  } catch (err) { recoveryMessage.value = '恢复失败：' + String(err) }
+  finally { recoveryBusy.value = false }
+}
 
 async function toggleStartup(val: boolean) {
   const res = await nativeBridge.setAutostart(val)
@@ -528,6 +558,18 @@ function confirmRestore() {
         <template v-else-if="appStore.activeSettingsSection === 'data'">
           <div class="space-y-3">
             <div class="p-3 bg-card border border-border rounded-[var(--radius)] space-y-2">
+              <div class="font-medium text-foreground">找回历史数据</div>
+              <p class="text-[12px] text-muted-foreground">扫描本地自动快照与升级前保留的数据库、WAL 历史候选。仅恢复缺失记录，不覆盖同 ID 的现有数据。</p>
+              <QdButton variant="primary" size="sm" :loading="recoveryBusy" @click="scanRecovery">扫描可恢复数据</QdButton>
+              <div v-if="recoveryCandidate" class="space-y-1.5 text-[12px]">
+                <p>发现 {{ recoveryCandidate.missingCount }} 项缺失记录 · {{ recoveryCandidate.updatedAt }}</p>
+                <p class="text-muted-foreground break-all">{{ recoveryCandidate.source }}</p>
+                <p class="text-muted-foreground">其中可能包含旧版记录或曾主动删除的内容，请确认后恢复。</p>
+                <QdButton variant="secondary" size="sm" :disabled="recoveryBusy" @click="recoveryConfirmOpen = true">恢复缺失记录</QdButton>
+              </div>
+              <p v-if="recoveryMessage" class="text-[12px] text-muted-foreground break-all">{{ recoveryMessage }}</p>
+            </div>
+            <div class="p-3 bg-card border border-border rounded-[var(--radius)] space-y-2">
               <div class="font-medium text-foreground">备份与导出</div>
               <p class="text-[11px] text-muted-foreground">
                 上次备份：{{ dataStore.settings.lastBackupAt ? new Date(dataStore.settings.lastBackupAt).toLocaleString() : '暂无' }}
@@ -579,7 +621,7 @@ function confirmRestore() {
           <div class="space-y-3">
             <div class="p-3 bg-card border border-border rounded-[var(--radius)] space-y-1">
               <div class="text-[14px] font-semibold text-foreground">QuickDesk</div>
-              <div class="text-[12px] text-muted-foreground">版本 0.1.30</div>
+              <div class="text-[12px] text-muted-foreground">版本 0.1.35</div>
               <p class="text-[12px] text-muted-foreground leading-[18px]">
                 轻量、快速的个人桌面笔记与效率工具。
               </p>
@@ -660,6 +702,13 @@ function confirmRestore() {
       </div>
     </div>
 
+    <ConfirmDialog
+      v-model:open="recoveryConfirmOpen"
+      title="恢复历史记录"
+      description="只补回缺失 ID，不覆盖现有内容。可能包含此前主动删除的记录。"
+      confirm-label="确认恢复"
+      @confirm="confirmRecovery"
+    />
     <ConfirmDialog
       v-model:open="restoreConfirmOpen"
       title="恢复备份"

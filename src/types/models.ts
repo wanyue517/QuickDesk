@@ -267,7 +267,7 @@ export interface UndoRecord {
   undo: () => Promise<void> | void
 }
 
-export type AiSessionScopeType = 'global' | 'note' | 'task' | 'reminder' | 'calendar' | 'journal'
+export type AiSessionScopeType = 'global' | 'note' | 'task' | 'reminder' | 'calendar' | 'journal' | 'selection'
 
 export interface AiMessage {
   id: string
@@ -290,6 +290,7 @@ export interface AiSession {
 
 export interface AiContext {
   mode: 'context' | 'global'
+  selectionSessionId?: string
   sourceType?: 'note' | 'calendar' | 'selection' | 'task' | 'reminder' | 'journal'
   sourceId?: string
   sourceVersion?: number

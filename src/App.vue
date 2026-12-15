@@ -83,7 +83,7 @@ function onResize() {
 }
 
 function onGlobalKeydown(e: KeyboardEvent) {
-  if (isImeComposing(e)) return
+  if (!dataStore.initialized || isImeComposing(e)) return
 
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault()
@@ -145,6 +145,7 @@ function onGlobalKeydown(e: KeyboardEvent) {
 }
 
 function hasTextDragPayload(e: DragEvent): boolean {
+  if (!dataStore.initialized) return false
   const types = Array.from(e.dataTransfer?.types || [])
   return (
     types.includes('text/plain') ||
@@ -224,6 +225,7 @@ async function setupTauriListeners() {
     unlistenFns.push(await listen('quickdesk://settings-request', publishSettings))
     unlistenFns.push(
       await listen<string>('quickdesk://navigate', (event) => {
+        if (!dataStore.initialized) return
         const dest = event.payload
         if (dest === 'new_note') {
           const n = dataStore.createNote('')
@@ -246,6 +248,7 @@ async function setupTauriListeners() {
 
     unlistenFns.push(
       await listen<{ text: string; sourceHint?: string }>('quickdesk://clipboard-changed', (event) => {
+        if (!dataStore.initialized) return
         const res = dataStore.captureClipboardText(event.payload.text, event.payload.sourceHint ?? null)
         if (res.status === 'skipped_oversize') {
           appStore.showToast('内容过大，未记录', { variant: 'info', duration: 2000 })
@@ -255,6 +258,7 @@ async function setupTauriListeners() {
 
     unlistenFns.push(
       await listen<boolean>('quickdesk://toggle-clipboard', () => {
+        if (!dataStore.initialized) return
         dataStore.updateSettings({ clipboardEnabled: !dataStore.settings.clipboardEnabled })
       })
     )
@@ -263,6 +267,7 @@ async function setupTauriListeners() {
       await listen<{ action: string; text: string; fireAtUtc?: string }>(
         'quickdesk://selection-action',
         (event) => {
+          if (!dataStore.initialized) return
           const { action, text, fireAtUtc } = event.payload
           if (!text?.trim()) return
           if (action === 'note') {
@@ -313,9 +318,18 @@ onMounted(async () => {
   window.addEventListener('drop', onWindowDrop)
   document.addEventListener('visibilitychange', onVisibilityChange)
 
-  await dataStore.initialize()
   await setupTauriListeners()
+  await initializeAndApplySettings()
+  void autoCheckUpdate()
+  updateInterval = setInterval(() => { void autoCheckUpdate() }, 15 * 60_000)
+  window.addEventListener('online', onOnline)
+  window.addEventListener('focus', autoCheckUpdate)
+  reminderInterval = setInterval(() => { dataStore.checkOverdueReminders() }, 15_000)
+})
 
+async function initializeAndApplySettings() {
+  await dataStore.initialize()
+  if (!dataStore.initialized) return
   publishSettings()
   if (isTauriRuntime()) {
     await nativeBridge.setAlwaysOnTop(dataStore.settings.alwaysOnTop)
@@ -325,15 +339,7 @@ onMounted(async () => {
       shortcut.conflictMessage = result.ok ? undefined : result.error
     }
   }
-  void autoCheckUpdate()
-  updateInterval = setInterval(() => { void autoCheckUpdate() }, 15 * 60_000)
-  window.addEventListener('online', onOnline)
-  window.addEventListener('focus', autoCheckUpdate)
-
-  reminderInterval = setInterval(() => {
-    dataStore.checkOverdueReminders()
-  }, 15_000)
-})
+}
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onResize)
@@ -358,13 +364,14 @@ onBeforeUnmount(() => {
       class="w-full h-full flex flex-col bg-background text-foreground overflow-hidden rounded-[var(--app-window-radius)] border border-border"
       @contextmenu="onGlobalContextMenu"
     >
-      <AppTitleBar />
+      <AppTitleBar v-if="dataStore.initialized" />
+      <div v-else data-tauri-drag-region class="h-[var(--app-titlebar-height)] shrink-0 px-3 flex items-center border-b border-border text-[12px]">QuickDesk</div>
 
       <div class="flex-1 min-h-0 flex relative overflow-hidden">
-        <NavRail />
+        <NavRail v-if="dataStore.initialized" />
 
         <main class="flex-1 min-w-0 min-h-0 flex flex-col relative p-[var(--app-content-padding)] overflow-hidden">
-          <div v-if="dataStore.loading && !dataStore.initialized" class="flex-1 flex items-center justify-center gap-2 text-[12px] text-muted-foreground">
+          <div v-if="!dataStore.initialized && !dataStore.initError" class="flex-1 flex items-center justify-center gap-2 text-[12px] text-muted-foreground">
             <Loader2 class="w-4 h-4 animate-spin text-primary" />
             <span>加载中…</span>
           </div>
@@ -372,9 +379,9 @@ onBeforeUnmount(() => {
           <EmptyErrorState
             v-else-if="dataStore.initError"
             variant="error"
-            message="数据加载失败"
+            message="本地数据加载失败，已停止写入以保护历史记录。"
             action-label="重试"
-            @action="dataStore.initialize()"
+            @action="initializeAndApplySettings()"
           />
 
           <template v-else>
@@ -395,14 +402,14 @@ onBeforeUnmount(() => {
 
         <!-- Smoothly animated AI Sidebar (never force-resizes window) -->
         <div
-          v-if="viewportWidth >= 960"
+          v-if="dataStore.initialized && viewportWidth >= 960"
           class="shrink-0 h-full overflow-hidden transition-[width,opacity] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]"
           :class="appStore.aiPanelOpen ? 'w-[var(--app-ai-width)] opacity-100' : 'w-0 opacity-0 pointer-events-none'"
         >
           <AiPanel />
         </div>
         <div
-          v-else
+          v-else-if="dataStore.initialized"
           class="absolute inset-y-0 right-0 z-30 shadow-xl flex transition-transform duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]"
           :class="appStore.aiPanelOpen ? 'translate-x-0' : 'translate-x-full pointer-events-none'"
         >
@@ -410,7 +417,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <GlobalSearchOverlay />
+      <GlobalSearchOverlay v-if="dataStore.initialized" />
       <FirstRunOverlay />
       <ToastHost />
     </div>

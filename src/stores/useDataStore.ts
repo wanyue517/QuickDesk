@@ -141,6 +141,7 @@ export const useDataStore = defineStore('data', () => {
   let saveTimer: ReturnType<typeof setTimeout> | null = null
 
   function schedulePersist() {
+    if (!initialized.value || loading.value || initError.value) return
     if (saveTimer) clearTimeout(saveTimer)
     saveTimer = setTimeout(() => {
       void persistNow().catch((err) => { console.error('QuickDesk state save failed', err) })
@@ -150,6 +151,7 @@ export const useDataStore = defineStore('data', () => {
   let persistQueue: Promise<void> = Promise.resolve()
 
   async function persistNow(): Promise<void> {
+    if (!initialized.value || loading.value || initError.value) throw new Error('历史数据尚未成功加载，禁止覆盖保存')
     const payload: PersistedState = {
       notes: notes.value,
       tasks: tasks.value,
@@ -170,11 +172,17 @@ export const useDataStore = defineStore('data', () => {
   }
 
   async function initialize(): Promise<void> {
+    if (initialized.value || loading.value) return
     loading.value = true
     initError.value = null
     try {
       const saved = await nativeBridge.loadStateBlob<Partial<PersistedState>>('state_v1')
       if (saved) {
+        if (!Array.isArray(saved.notes)) throw new Error('本地数据缺少笔记集合')
+        for (const key of ['notes', 'tasks', 'taskGroups', 'reminders', 'calendarEntries', 'calendarBatches', 'calendarJournals', 'aiSessions', 'clipboardItems', 'drafts'] as const) {
+          const items = saved[key]
+          if (items !== undefined && (!Array.isArray(items) || items.some(item => !item || typeof item.id !== 'string' || !item.id))) throw new Error('本地数据集合无效：' + key)
+        }
         notes.value = saved.notes ?? []
         tasks.value = saved.tasks ?? []
         taskGroups.value = saved.taskGroups ?? []
@@ -197,15 +205,16 @@ export const useDataStore = defineStore('data', () => {
       if (separateSettings) settings.value = { ...settings.value, ...separateSettings }
       settings.value = migrateServiceSettings(settings.value)
       purgeExpiredTrash()
-      checkOverdueReminders()
       hasAiKey.value = await nativeBridge.hasAiApiKey()
       applyThemeAndDensity()
       initialized.value = true
     } catch (err) {
+      initialized.value = false
       initError.value = err instanceof Error ? err.message : '加载本地数据失败'
     } finally {
       loading.value = false
     }
+    if (initialized.value) checkOverdueReminders()
   }
 
   function applyThemeAndDensity() {
@@ -727,6 +736,7 @@ export const useDataStore = defineStore('data', () => {
    * Check for newly due reminders (idempotent by occurrenceId) & fire native notification.
    */
   function checkOverdueReminders(): Reminder[] {
+    if (!initialized.value || loading.value || initError.value) return []
     const nowMs = Date.now()
     const newlyDue: Reminder[] = []
     for (const r of reminders.value) {
@@ -1354,6 +1364,9 @@ export const useDataStore = defineStore('data', () => {
       reminders: reminders.value,
       calendarEntries: calendarEntries.value,
       calendarBatches: calendarBatches.value,
+      calendarJournals: calendarJournals.value,
+      aiSessions: aiSessions.value,
+      drafts: drafts.value,
       settings: safeSettings,
     }
     if (includeClipboard) {
@@ -1374,6 +1387,9 @@ export const useDataStore = defineStore('data', () => {
     reminders.value = payload.reminders ?? []
     calendarEntries.value = payload.calendarEntries ?? []
     calendarBatches.value = payload.calendarBatches ?? []
+    if (Array.isArray(payload.calendarJournals)) calendarJournals.value = payload.calendarJournals
+    if (Array.isArray(payload.aiSessions)) aiSessions.value = payload.aiSessions
+    if (Array.isArray(payload.drafts)) drafts.value = payload.drafts
     if (payload.includesClipboard && Array.isArray(payload.clipboardItems)) {
       clipboardItems.value = payload.clipboardItems
     }
@@ -1386,6 +1402,49 @@ export const useDataStore = defineStore('data', () => {
       applyThemeAndDensity()
     }
     schedulePersist()
+  }
+
+  // Recovery never overwrites existing records; only restore explicitly confirmed missing IDs.
+  async function mergeRecoveredState(payload: Partial<PersistedState>): Promise<number> {
+    if (!initialized.value || loading.value || initError.value) throw new Error('本地数据未加载，禁止覆盖')
+    if (!payload || !Array.isArray(payload.notes)) throw new Error('恢复数据格式无效')
+    const collections = { notes, tasks, taskGroups, reminders, calendarEntries, calendarBatches, calendarJournals, aiSessions, clipboardItems, drafts }
+    const changes: Array<() => void> = []
+    const rollbacks: Array<() => void> = []
+    let count = 0
+    function prepare<T extends { id: string }>(target: { value: T[] }, incoming: T[] | undefined) {
+      if (incoming === undefined) return
+      if (!Array.isArray(incoming) || incoming.some(item => !item || typeof item.id !== 'string' || !item.id)) throw new Error('恢复记录格式无效')
+      const previous = target.value
+      const ids = new Set(previous.map(item => item.id))
+      const missing = incoming.filter(item => {
+        if (ids.has(item.id)) return false
+        ids.add(item.id)
+        return true
+      })
+      if (missing.length) {
+        count += missing.length
+        changes.push(() => { target.value = [...previous, ...missing] })
+        rollbacks.push(() => { target.value = previous })
+      }
+    }
+    prepare(collections.notes, payload.notes)
+    prepare(collections.tasks, payload.tasks)
+    prepare(collections.taskGroups, payload.taskGroups)
+    prepare(collections.reminders, payload.reminders)
+    prepare(collections.calendarEntries, payload.calendarEntries)
+    prepare(collections.calendarBatches, payload.calendarBatches)
+    prepare(collections.calendarJournals, payload.calendarJournals)
+    prepare(collections.aiSessions, payload.aiSessions)
+    prepare(collections.clipboardItems, payload.clipboardItems)
+    prepare(collections.drafts, payload.drafts)
+    if (!count) return 0
+    changes.forEach(change => change())
+    try { await persistNow() } catch (err) {
+      rollbacks.forEach(rollback => rollback())
+      throw err
+    }
+    return count
   }
 
   // ==================== TRASH & ARCHIVE ====================
@@ -1557,6 +1616,7 @@ export const useDataStore = defineStore('data', () => {
     saveAiKey,
     buildBackupPayload,
     restoreFromBackup,
+    mergeRecoveredState,
     restoreTrashedItem,
     permanentlyDeleteTrashedItem,
     emptyTrash,

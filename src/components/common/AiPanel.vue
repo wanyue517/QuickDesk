@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import {
   X,
   ArrowUp,
@@ -71,6 +71,9 @@ const lastPromptUsed = ref('')
 const pendingActions = ref<AiAction[]>([])
 const actionSummary = ref('')
 let abortController: AbortController | null = null
+let requestRevision = 0
+let suppressContextWatch = false
+const quoteExpanded = ref(false)
 
 // Session & History UI state
 const showHistory = ref(false)
@@ -89,6 +92,7 @@ const targetTypeButtons: Array<{ id: AiTargetType; label: string }> = [
 const historyFilterTabs: Array<{ id: 'all' | AiSessionScopeType; label: string }> = [
   { id: 'all', label: '全部' },
   { id: 'global', label: '全局' },
+  { id: 'selection', label: '划词' },
   { id: 'note', label: '笔记' },
   { id: 'task', label: '待办' },
   { id: 'reminder', label: '提醒' },
@@ -101,6 +105,9 @@ function resolveScopeFromContext(): {
   title: string
 } {
   const ctx = appStore.aiContext
+  if (ctx?.sourceType === 'selection' && !ctx.sourceId && ctx.selectionSessionId) {
+    return { scopeType: 'selection', targetId: ctx.selectionSessionId, title: ctx.label || '划词对话' }
+  }
   if (ctx?.sourceId && ctx.sourceType) {
     if (ctx.sourceType === 'note' || ctx.sourceType === 'selection') {
       const note = dataStore.notes.find((n) => n.id === ctx.sourceId)
@@ -155,6 +162,8 @@ const filteredHistorySessions = computed(() => {
 
 function scopeBadgeLabel(scopeType: AiSessionScopeType): string {
   switch (scopeType) {
+    case 'selection':
+      return '划词'
     case 'note':
       return '笔记'
     case 'task':
@@ -170,7 +179,29 @@ function scopeBadgeLabel(scopeType: AiSessionScopeType): string {
   }
 }
 
+function cancelActiveRequest() {
+  ++requestRevision
+  abortController?.abort()
+  abortController = null
+  streaming.value = false
+  streamingText.value = ''
+  partialInterrupted.value = false
+  errorMessage.value = null
+  lastPromptUsed.value = ''
+}
+
 function openHistorySession(session: AiSession) {
+  cancelActiveRequest()
+  if (activeSessionId.value !== session.id) {
+    // A different conversation must not inherit the previous selected text
+    // or its write-back target. Sent quotations are preserved in history.
+    suppressContextWatch = true
+    appStore.aiContext = null
+    suppressContextWatch = false
+    promptInput.value = ''
+    targetType.value = 'auto'
+    quoteExpanded.value = false
+  }
   activeSessionId.value = session.id
   showHistory.value = false
   pendingActions.value = []
@@ -200,7 +231,16 @@ const hasContext = computed(
   () => Boolean(appStore.aiContext && appStore.aiContext.text.trim().length > 0)
 )
 
+const externalSelection = computed(() =>
+  appStore.aiContext?.sourceType === 'selection' && !appStore.aiContext.sourceId
+)
+const canEditNote = computed(() =>
+  Boolean(appStore.aiContext?.sourceId &&
+    (appStore.aiContext.sourceType === 'note' || appStore.aiContext.sourceType === 'selection'))
+)
+
 const promptPlaceholder = computed(() => {
+  if (externalSelection.value && targetType.value === 'auto') return '想让 AI 如何处理这段文字？'
   if (targetType.value === 'note') return '输入主题，生成一篇完整笔记…'
   if (targetType.value === 'tasks') return '输入任务描述，拆解为待办事项…'
   if (targetType.value === 'reminder') return '例如：明天早上9点提醒我配置数据库…'
@@ -209,18 +249,28 @@ const promptPlaceholder = computed(() => {
 })
 
 watch(
-  () => [appStore.aiPanelOpen, appStore.aiContext?.sourceType, appStore.aiContext?.sourceId],
-  async ([open]) => {
+  [() => appStore.aiPanelOpen, () => appStore.aiContext],
+  ([open]) => {
+    if (suppressContextWatch) return
+    cancelActiveRequest()
+    quoteExpanded.value = false
     if (open) {
+      if (externalSelection.value) {
+        promptInput.value = ''
+        targetType.value = 'auto'
+      }
       bindSessionForCurrentContext()
       scrollToBottom()
-      void nextTick(resizePromptInput)
-    } else if (abortController) {
-      abortController.abort()
+      void nextTick(() => {
+        resizePromptInput()
+        if (externalSelection.value && appStore.aiPanelOpen) promptTextareaRef.value?.focus()
+      })
     }
   },
-  { immediate: true }
+  { immediate: true, flush: 'sync' }
 )
+
+onBeforeUnmount(cancelActiveRequest)
 
 function removeContext() {
   appStore.aiContext = {
@@ -228,7 +278,6 @@ function removeContext() {
     label: '',
     text: '',
   }
-  bindSessionForCurrentContext()
 }
 
 async function sendPrompt(customPrompt?: string) {
@@ -269,30 +318,34 @@ async function sendPrompt(customPrompt?: string) {
     content: m.content,
   }))
 
-  // Persist user message into this session
-  dataStore.appendAiMessage(session.id, 'user', userInstruction)
-  scrollToBottom()
-
-  abortController = new AbortController()
-
   const ctx = appStore.aiContext
   const fullUserPrompt =
     ctx && ctx.text.trim()
       ? `${userInstruction}\n\n---\n引用内容（${ctx.label}）：\n${ctx.text}`
       : userInstruction
 
+  // Preserve the exact external quotation in conversation history after send.
+  dataStore.appendAiMessage(session.id, 'user', externalSelection.value ? fullUserPrompt : userInstruction)
+  scrollToBottom()
+
+  const revision = ++requestRevision
+  const controller = new AbortController()
+  abortController = controller
+
   const res = await streamAiCompletion({
     config: toAiConfig(service),
     systemPrompt: buildAiSystemPrompt(new Date(), hasContext.value, targetType.value),
     userPrompt: fullUserPrompt,
     history: priorHistory,
-    signal: abortController.signal,
+    signal: controller.signal,
     onChunk: (chunk) => {
+      if (revision !== requestRevision) return
       streamingText.value += chunk
       scrollToBottom()
     },
   })
 
+  if (revision !== requestRevision) return
   streaming.value = false
   abortController = null
 
@@ -559,7 +612,7 @@ function applyTextResult(
 
 const moreApplyActions = computed<DropdownActionItem[]>(() => {
   const items: DropdownActionItem[] = []
-  if (hasContext.value) {
+  if (hasContext.value && canEditNote.value) {
     items.push({ id: 'replace_all', label: '替换全文' })
     items.push({ id: 'append', label: '追加到末尾' })
   }
@@ -721,14 +774,24 @@ function onPromptKeydown(e: KeyboardEvent) {
           </span>
           <span class="text-foreground font-medium truncate">{{ activeSession.title }}</span>
         </div>
-        <button
-          v-if="hasContext"
-          type="button"
-          title="切回今日全局会话"
-          class="text-muted-foreground hover:text-foreground cursor-pointer shrink-0"
-          @click="removeContext"
-        >
-          <X class="w-3.5 h-3.5" />
+      </div>
+
+      <!-- Quoted source text is visible even before an AI service is configured. -->
+      <div v-if="hasContext && appStore.aiContext" class="shrink-0 mb-2 rounded-[var(--radius)] border border-border bg-card px-2.5 py-2">
+        <div class="flex items-center gap-1.5 text-[12px]">
+          <FileText class="w-3.5 h-3.5 shrink-0 text-primary" :stroke-width="1.75" />
+          <span class="font-medium text-foreground truncate flex-1">{{ externalSelection ? '已引用选中文字' : '引用内容' }}</span>
+          <span class="text-muted-foreground tabular-nums shrink-0">{{ appStore.aiContext.text.length }} 字</span>
+          <button type="button" title="移除引用" aria-label="移除引用" class="text-muted-foreground hover:text-foreground cursor-pointer shrink-0" @click="removeContext">
+            <X class="w-3.5 h-3.5" />
+          </button>
+        </div>
+        <div
+          class="mt-1 text-[13px] leading-[19px] text-foreground whitespace-pre-wrap break-words select-text"
+          :class="quoteExpanded ? 'max-h-28 overflow-y-auto' : 'line-clamp-2'"
+        >{{ appStore.aiContext.text }}</div>
+        <button type="button" class="mt-1 text-[12px] text-primary hover:underline cursor-pointer" :aria-expanded="quoteExpanded" @click="quoteExpanded = !quoteExpanded">
+          {{ quoteExpanded ? '收起原文' : '展开原文' }}
         </button>
       </div>
 
@@ -753,7 +816,7 @@ function onPromptKeydown(e: KeyboardEvent) {
             v-if="(!activeSession || activeSession.messages.length === 0) && !streaming && !errorMessage"
             class="text-[14px] leading-[22px] text-muted-foreground py-2"
           >
-            选择下方类型或直接输入内容，即可生成笔记、待办、提醒或周记/月记。
+            {{ externalSelection ? '输入指令处理已引用的文字，例如总结、润色或提取待办。' : '选择下方类型或直接输入内容，即可生成笔记、待办、提醒或周记/月记。' }}
           </p>
 
           <!-- Persisted Session Messages -->
@@ -781,7 +844,7 @@ function onPromptKeydown(e: KeyboardEvent) {
                 class="pt-1.5 border-t border-border/60 flex items-center gap-1.5"
               >
                 <QdButton
-                  v-if="hasContext && appStore.aiContext?.sourceType === 'selection'"
+                  v-if="hasContext && canEditNote && appStore.aiContext?.sourceType === 'selection'"
                   variant="secondary"
                   size="sm"
                   @click="applyTextResult(msg.content, 'replace_selection')"
@@ -789,7 +852,7 @@ function onPromptKeydown(e: KeyboardEvent) {
                   替换选区
                 </QdButton>
                 <QdButton
-                  v-else-if="hasContext && appStore.aiContext?.sourceType === 'note'"
+                  v-else-if="hasContext && canEditNote && appStore.aiContext?.sourceType === 'note'"
                   variant="secondary"
                   size="sm"
                   @click="applyTextResult(msg.content, 'replace_all')"
